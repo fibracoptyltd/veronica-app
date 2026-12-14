@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en-ZA">
 <head>
 <meta charset="utf-8">
@@ -20,7 +20,7 @@ ol{text-align:left;color:#cfe9ef;padding-left:22px}li{margin:6px 0}
   <img src="../icons/icon-192.png" alt="">
   <h1>VERONICA</h1>
   <p class="n">Wanro's private energy intelligence. Android app.</p>
-  <a class="b" href="Veronica.apk" download>Download Veronica</a>
+  <a class="b" id="dl" href="Veronica.apk" download>Download Veronica</a>
   <p class="n" id="ver"></p>
   <ol>
     <li>Tap Download Veronica. When the download finishes, tap Open.</li>
@@ -30,6 +30,6 @@ ol{text-align:left;color:#cfe9ef;padding-left:22px}li{margin:6px 0}
     <li>Choose your PIN and add your fingerprint.</li>
   </ol>
 </div>
-<script>fetch('version.txt',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{if(t)document.getElementById('ver').textContent='Version '+t.trim();});</script>
+<script>fetch('version.txt',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{if(!t)return;t=t.trim();const v=t.split(' ')[0];document.getElementById('ver').textContent='Version '+t;const a=document.getElementById('dl');a.href='Veronica-'+v+'.apk';a.textContent='Download Veronica '+v;});</script>
 </body>
 </html>
