@@ -305,7 +305,8 @@ function mark() {
   const n = pages[cur].dataset.name;
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
-  pager.style.overflowX = n === 'Map' || n === 'Resource' ? 'hidden' : '';
+  pager.style.overflowX = ['Map', 'Resource', 'Suggestions'].includes(n) ? 'hidden' : '';
+  if (n === 'Suggestions') ensureSug();
   if (n === 'Resource') ensureRes();
   if (n === 'Health') runHealth();
 }
@@ -326,7 +327,7 @@ $('nav').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, {
 $('nav').addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 40) goTo(cur + (dx < 0 ? 1 : -1)); sx = null; });
 document.addEventListener('keydown', (e) => { if (e.target.matches('input') || !$('login').classList.contains('gone')) return; if (e.key === 'ArrowRight') goTo(cur + 1); if (e.key === 'ArrowLeft') goTo(cur - 1); });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) goTo(pageIdx(b.dataset.go)); });
-const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Resource: 'b_map', Health: 'b_health' };
+const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Resource: 'b_map', Suggestions: 'b_map', Health: 'b_health' };
 $('brief').addEventListener('click', () => play(BRIEF[pages[cur].dataset.name]));
 
 /* ---------------- Home ---------------- */
@@ -889,6 +890,7 @@ function ensureRes() {
     rmap.on('error', (e) => mapLog('resource map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => rmap && rmap.resize()).observe($('rbox'));
     rmap.on('load', async () => {
+      rmap.resize(); rmap.fitBounds([[16.4, -34.9], [32.9, -22.1]], { padding: 8, duration: 0 });
       try {
         const h = await getFile('resource_grid.json', 'json', 365), a = new Uint16Array(await getFile('resource_grid.bin', 'bin', 365)); rGrid = { h, a };
         const firstLabel = rmap.getStyle().layers.find((l) => l.type === 'symbol')?.id;
@@ -911,5 +913,52 @@ $('rkind').addEventListener('click', (e) => { const b = e.target.closest('[data-
 $('hubs').addEventListener('click', (e) => { const b = e.target.closest('[data-h]'); if (!b) return; rSet.h = +b.dataset.h; localStorage.setItem('vRes', JSON.stringify(rSet)); drawRes(); });
 $('rpop').addEventListener('click', (e) => {
   const p = $('rpop'); if (e.target.closest('.x')) { p.style.display = 'none'; return; }
+  const ck = e.target.closest('[data-check]'); if (ck) { p.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
+});
+
+/* ---------------- Suggestions map: Veronica's top 20 solar, wind and battery spots ----------------
+   Scored on Wanro's rules: spare grid within 100 km counts, distance to the grid does not, and 10 km clear of parks. */
+const SUGC = { solar: '#ffd84d', wind: '#b48cff', bess: '#3ddc84' };
+const SUGN = { solar: 'Solar PV', wind: 'Wind', bess: 'Battery storage (BESS)' };
+let smap = null, sReady = null;
+const sOn = JSON.parse(localStorage.getItem('vSug') || '{"solar":1,"wind":1,"bess":1}');
+function drawSug() {
+  document.querySelectorAll('#skind .sk').forEach((b) => b.setAttribute('aria-pressed', String(!!sOn[b.dataset.k])));
+  if (smap && smap.getLayer('sug-pt')) { const f = ['in', ['get', 'kind'], ['literal', Object.keys(sOn).filter((k) => sOn[k])]]; ['sug-pt', 'sug-num'].forEach((l) => smap.setFilter(l, f)); }
+}
+function ensureSug() {
+  if (sReady) return sReady;
+  drawSug();
+  sReady = new Promise((resolve) => {
+    smap = new maplibregl.Map({ container: 'smap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 },
+      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
+    smap.touchZoomRotate.disableRotation();
+    smap.on('error', (e) => mapLog('suggestions map: ' + (e.error?.message || 'unknown')));
+    new ResizeObserver(() => smap && smap.resize()).observe($('sbox'));
+    smap.on('load', async () => {
+      smap.resize(); smap.fitBounds([[16.4, -34.9], [32.9, -22.1]], { padding: 8, duration: 0 });
+      try {
+        const d = await getFile('suggestions.geojson', 'json', 1);
+        $('sbar').innerHTML = `<b>Veronica's top 20 of each</b><span>${Object.keys(SUGC).map((k) => `<em><i class="sw dot" style="--c:${SUGC[k]}"></i>${k === 'bess' ? 'Battery' : k[0].toUpperCase() + k.slice(1)}</em>`).join('')}</span><small>Spare grid within 100 km, 10 km clear of parks. Scored ${esc(d.made || '')}.</small>`;
+        smap.addSource('sug', { type: 'geojson', data: d });
+        smap.addLayer({ id: 'sug-pt', type: 'circle', source: 'sug', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 8, 9, 13], 'circle-color': ['match', ['get', 'kind'], 'solar', SUGC.solar, 'wind', SUGC.wind, SUGC.bess], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
+        smap.addLayer({ id: 'sug-num', type: 'symbol', source: 'sug', layout: { 'text-field': ['to-string', ['get', 'rank']], 'text-font': ['Noto Sans Regular'], 'text-size': 10, 'text-allow-overlap': true }, paint: { 'text-color': '#03121a' } });
+        drawSug();
+      } catch (e) { mapLog('suggestions: ' + e.message); note('Could not load the suggestions.'); }
+      resolve(smap);
+    });
+    smap.on('click', (e) => {
+      let f = null; try { f = smap.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers: ['sug-pt'] })[0]; } catch (x) {}
+      const p = $('spop'); if (!f) { p.style.display = 'none'; return; }
+      const q = f.properties, [lo, la] = f.geometry.coordinates.map((v) => +v.toFixed(5));
+      p.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(q.title)}</b><div style="white-space:pre-line">${SUGN[q.kind]}, score ${q.score} out of 100\n${esc(q.why)}\n${la}, ${lo}\n<span class="src">A desktop pointer, not a study. Run NPFS-MP to check land, grid and environment.</span></div>${checkBtn(la, lo)}`;
+      p.style.display = 'block';
+    });
+  });
+  return sReady;
+}
+$('skind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (!b) return; sOn[b.dataset.k] = sOn[b.dataset.k] ? 0 : 1; localStorage.setItem('vSug', JSON.stringify(sOn)); drawSug(); });
+$('spop').addEventListener('click', (e) => {
+  const p = $('spop'); if (e.target.closest('.x')) { p.style.display = 'none'; return; }
   const ck = e.target.closest('[data-check]'); if (ck) { p.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
