@@ -1,6 +1,141 @@
 ﻿<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Veronica</title><meta name="robots" content="noindex,nofollow">
-<style>html,body{margin:0;height:100%;background:#05080d;color:#7ff7ff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden}
-h1{letter-spacing:.5em;font-weight:300;text-shadow:0 0 18px #00e5ff}</style></head>
-<body><h1>VERONICA</h1></body></html>
+<html lang="en-ZA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#020509">
+<title>Veronica</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" rel="stylesheet">
+<link href="app.css" rel="stylesheet">
+</head>
+<body>
+
+<div class="screen" id="boot">
+  <div class="bootwrap">
+    <div class="ringbox">
+    <svg class="ring" viewBox="-160 -160 320 320" aria-hidden="true">
+      <defs>
+        <radialGradient id="cg"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="#b8f8ff"/><stop offset=".6" stop-color="#29d6f0"/><stop offset="1" stop-color="#29d6f0" stop-opacity="0"/></radialGradient>
+        <linearGradient id="sw" x1="0" x2="1"><stop offset="0" stop-color="#29d6f0" stop-opacity="0"/><stop offset="1" stop-color="#7ff3ff" stop-opacity=".5"/></linearGradient>
+        <filter id="neon" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="2" result="a"/><feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b"/><feGaussianBlur in="SourceGraphic" stdDeviation="16" result="c"/><feMerge><feMergeNode in="c"/><feMergeNode in="b"/><feMergeNode in="a"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      </defs>
+      <g filter="url(#neon)" stroke-linecap="round">
+      <g class="in" style="animation-delay:.2s"><g class="sp r"><circle r="146" fill="none" stroke="#7ff3ff" stroke-width="6" stroke-dasharray="1 11.75" opacity=".6"/></g></g>
+      <g class="in" style="animation-delay:.6s"><g class="sp"><circle r="126" fill="none" stroke="#7ff3ff" stroke-width="4" stroke-dasharray="50 16"/></g></g>
+      <g class="in" style="animation-delay:1s"><g class="sp f"><circle r="140" fill="none" stroke="none"/><path d="M0 0L140 0A140 140 0 0 0 99 -99Z" fill="url(#sw)"/></g></g>
+      <g class="in" style="animation-delay:1.3s"><g class="sp r"><circle r="104" fill="none" stroke="#b8f8ff" stroke-width="1.2" stroke-dasharray="4 8"/></g></g>
+      <g class="in" style="animation-delay:1.6s"><circle r="84" fill="none" stroke="#7ff3ff" stroke-width="2.5"/></g>
+      <g class="in" style="animation-delay:1.9s"><g class="sp"><circle r="62" fill="none" stroke="#29d6f0" stroke-width="10" stroke-dasharray="68 29.4" opacity=".9"/></g></g>
+      <g class="in" style="animation-delay:2.2s"><g class="corepulse"><circle r="46" fill="url(#cg)"/></g></g>
+      </g>
+    </svg>
+    </div>
+    <div class="btext">
+      <div class="name" id="name" aria-label="Veronica"></div>
+      <div class="status" id="status"></div>
+      <button class="btn fill enter" id="enter" type="button">Tap to enter</button>
+    </div>
+  </div>
+</div>
+<button class="skip" id="skip" type="button">Skip</button>
+
+<div class="screen gone" id="login" aria-hidden="true">
+  <div class="lock">
+    <svg class="mini" viewBox="-50 -50 100 100" aria-hidden="true"><g filter="url(#neon)"><g class="sp"><circle r="42" fill="none" stroke="#7ff3ff" stroke-width="4" stroke-dasharray="19 7" stroke-linecap="round"/></g><circle r="29" fill="none" stroke="#7ff3ff" stroke-width="1.5"/><g class="corepulse"><circle r="20" fill="url(#cg)"/></g></g></svg>
+    <h1 class="neon" id="locktitle" style="font-size:28px;letter-spacing:.12em">IDENTITY CHECK</h1>
+    <div id="lockpin">
+      <div class="pins" id="pins"><i></i><i></i><i></i><i></i></div>
+      <div class="lockmsg" id="lockmsg">Enter your PIN</div>
+      <div class="pad" id="pad"></div>
+    </div>
+    <div id="lockmail" hidden>
+      <p class="lockmsg" id="mailmsg">This device is not signed in yet.</p>
+      <button class="btn fill" id="sendlink" type="button">Email me a sign-in link</button>
+      <p class="note" id="mailnote">The link goes to wanro@eastener.co.za. Open it on this device.</p>
+    </div>
+  </div>
+</div>
+
+<div class="shell" id="shell">
+  <header class="top">
+    <div class="brand neon">VERONICA</div>
+    <div class="stat"><span class="dot" id="netdot"></span><span id="today"></span><span id="nettxt">online</span><button class="replay brief" id="brief" type="button" aria-label="Hear this page">&#128266; Briefing</button><button class="replay" id="lockbtn" type="button">Lock</button></div>
+  </header>
+  <main class="pager" id="pager">
+
+  <section class="page" id="pHome" data-name="Veronica">
+    <div class="hero">
+      <button class="core" id="core" type="button" aria-label="Tap to hear Veronica"><i></i><i></i><i></i><b></b></button>
+      <div class="bars" id="bars" aria-hidden="true"></div>
+      <div class="say" id="say">Tap the core to hear me.</div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card askcard">
+      <h2>Quick actions</h2>
+      <div class="qa">
+        <button class="btn fill" id="qaHere" type="button">&#9678; Current location</button>
+        <button class="btn" data-go="Map" type="button">Open the map</button>
+        <button class="btn" data-go="Dashboard" type="button">Dashboard</button>
+        <button class="btn" id="qaInstall" type="button" hidden>Install Veronica</button>
+      </div>
+      <div class="reply" id="reply"></div>
+    </div>
+  </section>
+
+  <section class="page wide" id="pMap" data-name="Map">
+    <div class="card mapcard">
+      <div class="maphead"><h2>Grid map</h2><button class="chip here" id="herebtn" type="button">&#9678; Current location</button></div>
+      <div class="layers" id="layers"></div>
+      <div class="vsay" id="vsay"></div>
+      <div class="mapbox" id="mapbox">
+        <div id="map"></div>
+        <div class="provtag" id="provtag"></div>
+        <div class="sheet" id="sheet"></div>
+        <div class="pop" id="pop"></div>
+        <div class="maploading" id="maploading" hidden>Loading map layers</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page" id="pDash" data-name="Dashboard" data-short="Dash">
+    <div class="card dash">
+      <div class="dhead"><h2>Dashboard</h2><span class="rads" id="rads"></span></div>
+      <div class="dloc" id="dloc">Check a spot first: tap Current location, or tap a spot on the map.</div>
+      <div class="dk" id="dk"></div>
+      <div><p class="sub">DFFE applications by technology</p><div class="sbar" id="sbar"></div><div class="leg" id="leg"></div></div>
+      <p class="sub" style="margin-top:2px">Closest applications (tap one to see it on the map)</p>
+      <div class="near" id="near"></div>
+      <p class="note" style="margin:0">DFFE REEA 2025 Q3. Grid capacity from the NTCSA GCCA 2025, update of 31 October 2025.</p>
+    </div>
+  </section>
+
+  <section class="page" id="pProj" data-name="Projects">
+    <div class="card" style="flex:1 1 0;overflow:hidden;display:flex;flex-direction:column;gap:8px">
+      <h2 style="margin:0">EastEner projects</h2>
+      <p class="note" style="margin:0">Every site you lock in lands here with its readings from day one.</p>
+      <div class="eplist" id="eplist"><p class="note">No projects yet. Lock it in arrives in the next build step.</p></div>
+    </div>
+  </section>
+
+  <section class="page" id="pHealth" data-name="Health">
+    <div class="card" style="flex:1 1 0;overflow:hidden;display:flex;flex-direction:column;gap:8px">
+      <div class="dhead"><h2 style="margin:0">Health</h2><button class="btn sm" id="hrun" type="button">Run checks</button></div>
+      <div class="hlist" id="hlist"></div>
+      <div class="share"><button type="button" id="hreload">Refresh map data</button><button type="button" id="hforget">Forget this device</button></div>
+    </div>
+  </section>
+  </main>
+  <nav class="nav" id="nav" aria-label="Pages"></nav>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

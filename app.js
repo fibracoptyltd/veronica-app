@@ -1,0 +1,637 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+import { SB_URL, SB_KEY, VERSION } from './config.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const n0 = (v) => (v == null || isNaN(v) ? 'n/a' : Math.round(v).toLocaleString('en-US'));
+const n1 = (v) => (v == null || isNaN(v) ? 'n/a' : (+v).toFixed(1));
+const n2 = (v) => (v == null || isNaN(v) ? 'n/a' : (+v).toFixed(2));
+const ME = 'wanro@eastener.co.za';
+const TZ = { timeZone: 'Africa/Johannesburg' };
+function note(t, ms) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(el.t); el.t = setTimeout(() => (el.style.display = 'none'), ms || 3200); }
+const compass = (d) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((d % 360) + 360) % 360 / 45) % 8];
+
+/* ---------------- Voice: Kokoro clips only, never the phone's own voice ---------------- */
+const bars = $('bars');
+bars.innerHTML = Array.from({ length: 14 }, () => '<span></span>').join('');
+let tick = null, curAudio = null;
+function talking(on) {
+  $('core').classList.toggle('talk', on);
+  clearInterval(tick);
+  const bs = [...bars.children];
+  if (on) tick = setInterval(() => bs.forEach((x) => (x.style.height = 4 + Math.random() * 14 + 'px')), 120);
+  else bs.forEach((x) => (x.style.height = '6px'));
+}
+function play(key) {
+  try { if (curAudio) curAudio.pause(); } catch (e) {}
+  const a = new Audio('audio/' + key + '.mp3');
+  curAudio = a; a.onended = () => talking(false); a.onerror = () => talking(false);
+  talking(true);
+  a.play().catch(() => talking(false));
+}
+
+/* ---------------- Vault: the sign-in is kept encrypted with your PIN (and fingerprint) ---------------- */
+const VK = 'vVault';
+const mem = new Map();
+let dataKey = null;
+const b64 = (u) => btoa(String.fromCharCode(...new Uint8Array(u)));
+const ub64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
+const vault = () => { try { return JSON.parse(localStorage.getItem(VK) || 'null'); } catch (e) { return null; } };
+const saveVault = (v) => localStorage.setItem(VK, JSON.stringify(v));
+async function enc(key, bytes) { const iv = rnd(12); return { iv: b64(iv), ct: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes)) }; }
+async function dec(key, o) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(o.iv) }, key, ub64(o.ct))); }
+async function pinKey(pin, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+const aesKey = (raw) => crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+let persistT = null;
+function persist() {
+  if (!dataKey) return;
+  clearTimeout(persistT);
+  persistT = setTimeout(async () => {
+    const v = vault(); if (!v) return;
+    v.data = await enc(dataKey, new TextEncoder().encode(JSON.stringify(Object.fromEntries(mem))));
+    saveVault(v);
+  }, 50);
+}
+const store = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, val) => { mem.set(k, val); persist(); },
+  removeItem: (k) => { mem.delete(k); persist(); },
+};
+async function setupPin(pin) {
+  const raw = rnd(32); dataKey = await aesKey(raw);
+  const salt = rnd(16), iter = 310000;
+  const v = { salt: b64(salt), iter, wrapPin: await enc(await pinKey(pin, salt, iter), raw), wrapFp: null, tries: 0 };
+  v.data = await enc(dataKey, new TextEncoder().encode(JSON.stringify(Object.fromEntries(mem))));
+  saveVault(v);
+}
+async function openWithRaw(raw) {
+  dataKey = await aesKey(raw);
+  const v = vault();
+  const obj = JSON.parse(new TextDecoder().decode(await dec(dataKey, v.data)));
+  mem.clear(); Object.entries(obj).forEach(([k, x]) => mem.set(k, x));
+  v.tries = 0; saveVault(v);
+}
+async function unlockPin(pin) {
+  const v = vault();
+  try { await openWithRaw(await dec(await pinKey(pin, ub64(v.salt), v.iter), v.wrapPin)); return true; }
+  catch (e) { v.tries = (v.tries || 0) + 1; saveVault(v); return false; }
+}
+/* Fingerprint: a passkey on this device. Its secret (PRF) opens the vault, so the fingerprint really is the key. */
+async function enrolFp() {
+  const prfSalt = rnd(32);
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'Veronica' }, user: { id: rnd(16), name: ME, displayName: 'Wanro' }, challenge: rnd(32),
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+    extensions: { prf: { eval: { first: prfSalt } } } } });
+  const ext = cred.getClientExtensionResults();
+  if (!ext.prf || ext.prf.enabled === false) throw new Error('noprf');
+  let first = ext.prf.results && ext.prf.results.first;
+  if (!first) first = await fpSecret(new Uint8Array(cred.rawId), prfSalt);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', dataKey));
+  const v = vault();
+  v.wrapFp = { cred: b64(cred.rawId), salt: b64(prfSalt), w: await enc(await aesKey(new Uint8Array(first).slice(0, 32)), raw) };
+  saveVault(v);
+}
+async function fpSecret(credId, salt) {
+  const a = await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id: credId }],
+    userVerification: 'required', extensions: { prf: { eval: { first: salt } } } } });
+  const r = a.getClientExtensionResults();
+  if (!r.prf || !r.prf.results || !r.prf.results.first) throw new Error('noprf');
+  return r.prf.results.first;
+}
+async function unlockFp() {
+  const v = vault(), f = v.wrapFp;
+  const first = await fpSecret(ub64(f.cred), ub64(f.salt));
+  await openWithRaw(await dec(await aesKey(new Uint8Array(first).slice(0, 32)), f.w));
+}
+
+/* ---------------- Supabase ---------------- */
+let sb = null;
+const makeClient = () => (sb = createClient(SB_URL, SB_KEY, { auth: { storage: store, storageKey: 'vsb', flowType: 'implicit', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }));
+const linkInUrl = /access_token=|error_description=/.test(location.hash);
+
+/* ---------------- Start-up and identity check ---------------- */
+const STATUS = [['Power core', 'online'], ['Grid map', 'online'], ['Wind and solar atlas', 'online'], ['DFFE watch', 'standing by'], ['Identity check', 'required']];
+function boot() {
+  $('name').innerHTML = [...'VERONICA'].map((c, i) => `<span style="animation-delay:${2.2 + i * 0.12}s">${c}</span>`).join('');
+  $('status').innerHTML = STATUS.map(([a, s], i) => `<div style="animation-delay:${3.1 + i * 0.25}s"><span>${a}</span><b>${s}</b></div>`).join('');
+}
+$('enter').addEventListener('click', toLogin);
+$('skip').addEventListener('click', toLogin);
+
+let pin = '', pinMode = 'unlock', firstPin = '';
+const FP = '<svg viewBox="0 0 24 24" fill="none" stroke="#7ff3ff" stroke-width="1.6" stroke-linecap="round"><path d="M6.5 7.5a7 7 0 0 1 11 0M4.5 11a8 8 0 0 1 1-2.5M19.5 11c.3 1.5.3 3 0 4.5M8 20c-1.2-2-1.8-4-1.5-6.5a5.5 5.5 0 0 1 11 0c.2 1.6 0 3-.4 4.5M10.5 21c-1-2-1.5-4.2-1-7a2.5 2.5 0 0 1 5 .3c.2 2-.3 4-1 5.7M12 14v2.5c0 1.5-.3 3-1 4.5"/></svg>';
+function drawPad() {
+  const fpOn = pinMode === 'unlock' && vault()?.wrapFp;
+  $('pad').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'fp', '0', 'del'].map((k) =>
+    k === 'fp' ? `<button type="button" class="fp" data-k="fp" aria-label="Fingerprint"${fpOn ? '' : ' disabled'}>${fpOn ? FP : ''}</button>` :
+    k === 'del' ? '<button type="button" data-k="del" aria-label="Delete" style="font-size:20px">&#9003;</button>' :
+    `<button type="button" data-k="${k}">${k}</button>`).join('');
+}
+const pins = () => [...$('pins').children].forEach((d, i) => d.classList.toggle('on', i < pin.length));
+const lockmsg = (t, cls) => { const m = $('lockmsg'); m.className = 'lockmsg' + (cls ? ' ' + cls : ''); m.textContent = t; };
+function showPin(mode, msg) {
+  pinMode = mode; pin = ''; pins(); drawPad();
+  $('lockpin').hidden = false; $('lockmail').hidden = true;
+  lockmsg(msg);
+}
+function showMail(msg, sub, btn = true) {
+  $('lockpin').hidden = true; $('lockmail').hidden = false;
+  $('mailmsg').textContent = msg; $('mailnote').textContent = sub || '';
+  $('sendlink').hidden = !btn;
+}
+async function toLogin() {
+  $('boot').classList.add('gone'); $('skip').style.display = 'none';
+  const l = $('login'); l.classList.remove('gone'); l.setAttribute('aria-hidden', 'false');
+  if (linkInUrl) {
+    const err = new URLSearchParams(location.hash.slice(1)).get('error_description');
+    const { data } = await sb.auth.getSession();
+    history.replaceState(null, '', location.pathname);
+    if (err || !data.session) { showMail('That sign-in link did not work.', (err ? err + '. ' : '') + 'Links work once and expire after one hour. Ask for a new one.'); return; }
+    if (data.session.user.email !== ME) { await sb.auth.signOut(); showMail('Only Wanro can use Veronica.', ''); return; }
+    showPin('new1', 'Signed in. Choose a 4 digit PIN');
+    return;
+  }
+  const v = vault();
+  if (v && v.wrapPin) { showPin('unlock', v.wrapFp ? 'Enter your PIN or use your fingerprint' : 'Enter your PIN'); if (v.wrapFp) setTimeout(tryFp, 400); }
+  else showMail('This device is not signed in yet.', 'The link goes to wanro@eastener.co.za. Open the email on this device and tap the link.');
+}
+$('sendlink').addEventListener('click', async () => {
+  const b = $('sendlink'); b.disabled = true;
+  if (!sb) makeClient();
+  const { error } = await sb.auth.signInWithOtp({ email: ME, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
+  b.disabled = false;
+  if (error) { showMail('The link could not be sent.', /rate|seconds|limit/i.test(error.message) ? 'Too many links asked for. Wait a few minutes, then try again.' : error.message); return; }
+  play('signin');
+  showMail('Link sent to wanro@eastener.co.za', 'Open the email "Your Magic Link" from Supabase Auth on this device and tap "Log In". It works once, within one hour.', false);
+});
+async function tryFp() {
+  const b = $('pad').querySelector('.fp'); if (!b || b.disabled) return;
+  b.classList.add('scan'); lockmsg('Touch the fingerprint sensor');
+  try { await unlockFp(); b.classList.remove('scan'); granted(); }
+  catch (e) { b.classList.remove('scan'); lockmsg('Fingerprint not read. Use your PIN, or tap the fingerprint again.'); }
+}
+$('pad').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  const k = b.dataset.k;
+  if (k === 'fp') return tryFp();
+  if (k === 'del') { pin = pin.slice(0, -1); pins(); return; }
+  if (pin.length >= 4) return;
+  pin += k; pins();
+  if (pin.length < 4) return;
+  if (pinMode === 'new1') { firstPin = pin; showPin('new2', 'Type the same PIN again'); return; }
+  if (pinMode === 'new2') {
+    if (pin !== firstPin) { showPin('new1', 'The two PINs differ. Choose a 4 digit PIN'); return; }
+    await setupPin(pin); play('pinset');
+    offerFp(); return;
+  }
+  lockmsg('Checking');
+  if (await unlockPin(pin)) return granted();
+  const t = vault().tries;
+  if (t >= 5) { forget(true); showMail('Five wrong PINs. This device was signed out to keep your data safe.', 'Ask for a new sign-in link.'); return; }
+  showPin('unlock', `Wrong PIN. ${5 - t} tries left`); lockmsg(`Wrong PIN. ${5 - t} tries left`, 'bad');
+});
+function offerFp() {
+  const can = window.PublicKeyCredential && navigator.credentials;
+  if (!can) return granted();
+  $('lockpin').hidden = true; $('lockmail').hidden = false;
+  $('mailmsg').textContent = 'PIN saved. Add your fingerprint too?';
+  $('mailnote').innerHTML = '<span style="display:flex;gap:8px;justify-content:center"><button class="btn fill" id="fpyes" type="button">Add fingerprint</button><button class="btn" id="fpno" type="button">Not now</button></span>';
+  $('sendlink').hidden = true;
+  $('fpno').onclick = granted;
+  $('fpyes').onclick = async () => {
+    $('mailmsg').textContent = 'Follow the fingerprint prompt';
+    try { await enrolFp(); play('fpset'); note('Fingerprint saved'); setTimeout(granted, 900); }
+    catch (e) { $('mailmsg').textContent = e.message === 'noprf' ? 'This browser cannot use the fingerprint as a key. Your PIN works.' : 'Fingerprint not added. Your PIN works.'; setTimeout(granted, 2600); }
+  };
+}
+async function granted() {
+  lockmsg('Access granted.', 'ok');
+  if (!sb) makeClient();
+  const { data } = await sb.auth.getSession();
+  if (!data.session) { forget(true); showMail('Your sign-in has expired.', 'Ask for a new sign-in link.'); return; }
+  setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); greet(); startApp(); }, 700);
+}
+function forget(keepScreen) {
+  localStorage.removeItem(VK); mem.clear(); dataKey = null;
+  try { caches.delete('v-layers'); } catch (e) {}
+  if (!keepScreen) location.reload();
+}
+function lockNow() { mem.clear(); dataKey = null; location.reload(); }
+$('lockbtn').addEventListener('click', lockNow);
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (dataKey && hiddenAt && Date.now() - hiddenAt > 10 * 60e3) lockNow();
+});
+
+/* ---------------- Pages (swipe left and right) ---------------- */
+const pager = $('pager');
+const pages = [...pager.querySelectorAll('.page')];
+$('nav').innerHTML = '<button class="arr" type="button" id="prev" aria-label="Previous page">&#8249;</button>' +
+  pages.map((p, i) => `<button class="pg" type="button" data-p="${i}">${p.dataset.short || p.dataset.name}</button>`).join('') +
+  '<button class="arr" type="button" id="next" aria-label="Next page">&#8250;</button>';
+let cur = 0;
+const pageIdx = (name) => pages.findIndex((p) => p.dataset.name === name);
+function goTo(i, instant) {
+  cur = Math.max(0, Math.min(pages.length - 1, i));
+  pager.scrollTo({ left: pages[cur].offsetLeft - pager.offsetLeft, behavior: instant ? 'auto' : 'smooth' });
+  mark();
+}
+function mark() {
+  $('nav').querySelectorAll('.pg').forEach((b, i) => b.setAttribute('aria-current', i === cur));
+  const n = pages[cur].dataset.name;
+  if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
+  if (n === 'Health') runHealth();
+}
+pager.addEventListener('scroll', () => {
+  clearTimeout(pager.t);
+  pager.t = setTimeout(() => {
+    const x = pager.scrollLeft; let best = 0, d = 1e9;
+    pages.forEach((p, i) => { const dd = Math.abs(p.offsetLeft - pager.offsetLeft - x); if (dd < d) { d = dd; best = i; } });
+    if (best !== cur) { cur = best; mark(); }
+  }, 80);
+});
+$('nav').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'prev') goTo(cur - 1); else if (b.id === 'next') goTo(cur + 1); else goTo(+b.dataset.p);
+});
+let sx = null;
+$('nav').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+$('nav').addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 40) goTo(cur + (dx < 0 ? 1 : -1)); sx = null; });
+document.addEventListener('keydown', (e) => { if (e.target.matches('input') || !$('login').classList.contains('gone')) return; if (e.key === 'ArrowRight') goTo(cur + 1); if (e.key === 'ArrowLeft') goTo(cur - 1); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) goTo(pageIdx(b.dataset.go)); });
+const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Health: 'b_health' };
+$('brief').addEventListener('click', () => play(BRIEF[pages[cur].dataset.name]));
+
+/* ---------------- Home ---------------- */
+const sastHour = () => +new Date().toLocaleString('en-ZA', { ...TZ, hour: '2-digit', hour12: false });
+function greet(fromCore) {
+  const h = sastHour(), key = h < 12 ? 'gm' : h < 18 ? 'ga' : 'ge';
+  const day = new Date().toLocaleDateString('en-ZA', TZ);
+  const first = localStorage.getItem('vGreet') !== day;
+  if (!first && !fromCore) return;
+  localStorage.setItem('vGreet', day);
+  $('say').textContent = { gm: 'Good morning', ga: 'Good afternoon', ge: 'Good evening' }[key] + ', Wanro. Veronica is online.';
+  play(key);
+}
+$('core').addEventListener('click', () => greet(true));
+function online() { const on = navigator.onLine; $('netdot').classList.toggle('off', !on); $('nettxt').textContent = on ? 'online' : 'offline'; }
+addEventListener('online', online); addEventListener('offline', online); online();
+$('today').textContent = new Date().toLocaleDateString('en-ZA', { ...TZ, weekday: 'short', day: 'numeric', month: 'short' });
+function renderKpis() {
+  const c = lastCheck();
+  const k = c ? [[n1(c.wind[150]?.avg), 'Wind 150 m, m/s'], [n0(c.solar?.PVOUT), 'Solar kWh per kWp'], [c.rep?.dx_subs?.[0] ? n0(c.rep.dx_subs[0].km) : 'n/a', 'Grid km, Dx 66 kV+'], [c.rep?.dffe ? c.rep.dffe.count : 'n/a', 'DFFE apps 25 km']]
+    : [['?', 'Wind'], ['?', 'Solar'], ['?', 'Nearest grid'], ['?', 'DFFE apps']];
+  const hot = c && c.rep?.gcca && spare(c.rep.gcca) === 0 ? 2 : -1;
+  $('kpis').innerHTML = k.map(([v, t], i) => `<div class="kpi${i === hot ? ' hot' : ''}"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join('');
+  $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No spot checked yet. Tap Current location.';
+}
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; $('qaInstall').hidden = false; });
+$('qaInstall').addEventListener('click', async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $('qaInstall').hidden = true; });
+
+/* ---------------- Private layer files (only Wanro's login can read them), cached on this device ---------------- */
+async function getFile(name, kind = 'json', maxDays = 7) {
+  const cache = await caches.open('v-layers'), key = new Request('https://veronica.local/layers/' + name);
+  const hit = await cache.match(key);
+  const fresh = hit && Date.now() - +(hit.headers.get('x-at') || 0) < maxDays * 864e5;
+  if (hit && (fresh || !navigator.onLine)) return kind === 'json' ? hit.json() : hit.arrayBuffer();
+  try {
+    const { data, error } = await sb.storage.from('layers').download(name);
+    if (error) throw error;
+    const buf = await data.arrayBuffer();
+    await cache.put(key, new Response(buf, { headers: { 'x-at': String(Date.now()) } }));
+    return kind === 'json' ? JSON.parse(new TextDecoder().decode(buf)) : buf;
+  } catch (e) {
+    if (hit) return kind === 'json' ? hit.json() : hit.arrayBuffer();
+    throw e;
+  }
+}
+
+/* ---------------- Wind and solar from the stored atlas grids ---------------- */
+const LAYERS_RG = ['wind100_avg', 'wind100_best', 'wind100_weakest', 'wind150_avg', 'wind150_best', 'wind150_weakest', 'wind200_avg', 'wind200_best', 'wind200_weakest', 'GHI', 'PVOUT', 'OPTA'];
+function pack(get) {
+  const o = { wind: {}, solar: {} };
+  [100, 150, 200].forEach((h) => { const b = LAYERS_RG.indexOf(`wind${h}_avg`); o.wind[h] = { avg: get(b) / 100, best: get(b + 1) / 100, weakest: get(b + 2) / 100 }; });
+  o.solar = { GHI: get(9), PVOUT: get(10), OPTA: get(11) };
+  return o;
+}
+async function resourceAt(lat, lon) {
+  const T = Math.floor(-lat), L = Math.floor(lon);
+  try {
+    const a = new Uint16Array(await getFile(`tiles/r_${T}_${L}.bin`, 'bin', 365));
+    const r = Math.min(99, Math.floor((-T - lat) * 100 + 1e-9)), c = Math.min(99, Math.floor((lon - L) * 100 + 1e-9));
+    const o = pack((i) => a[i * 10000 + r * 100 + c]); o.res = '1 km grid'; return o.wind[150].avg ? o : null;
+  } catch (e) {
+    const h = await getFile('resource_grid.json', 'json', 365), a = new Uint16Array(await getFile('resource_grid.bin', 'bin', 365));
+    const r = Math.floor((h.north - lat) / h.step), c = Math.floor((lon - h.west) / h.step);
+    if (r < 0 || c < 0 || r >= h.ny || c >= h.nx) return null;
+    const o = pack((i) => a[i * h.nx * h.ny + r * h.nx + c]); o.res = '5 km offline grid'; return o.wind[150].avg ? o : null;
+  }
+}
+
+/* ---------------- Map ---------------- */
+let map = null, mapReady = null, provs = null, reeaById = new Map();
+const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom Dx', '#ffb547'], ['gcca', 'Grid capacity', '#3ddc84'], ['env', 'DFFE applications', '#b48cff'], ['prot', 'Protected areas', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
+const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
+const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
+const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
+function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); }
+drawLayerBtns();
+$('layers').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-l]'); if (!b) return;
+  on[b.dataset.l] = on[b.dataset.l] ? 0 : 1; localStorage.setItem('vLayers', JSON.stringify(on)); drawLayerBtns(); applyVis();
+});
+function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entries(GROUPS).forEach(([k, ids]) => ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on[k] ? 'visible' : 'none'))); }
+function ensureMap() {
+  if (mapReady) return mapReady;
+  mapReady = new Promise((resolve) => {
+    map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/dark', center: [24.6, -29.2], zoom: 4.3, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.on('load', async () => { await addData(); resolve(map); });
+    map.on('click', onMapClick);
+    map.on('moveend', provTag);
+  });
+  return mapReady;
+}
+async function addData() {
+  $('maploading').hidden = false;
+  const names = ['provinces', 'gcca_zones', 'redz', 'protected_areas', 'reea_areas', 'reea_points', 'grid_lines', 'grid_subs'];
+  const got = {};
+  await Promise.all(names.map(async (n) => { try { got[n] = await getFile(n + '.geojson'); } catch (e) { got[n] = { type: 'FeatureCollection', features: [] }; note('Could not load ' + n + '. ' + (navigator.onLine ? '' : 'No signal.')); } }));
+  provs = got.provinces;
+  got.reea_points.features.forEach((f) => reeaById.set(f.properties.id, f));
+  Object.entries(got).forEach(([n, d]) => map.addSource(n, { type: 'geojson', data: d }));
+  const tl = (id, type, source, paint, extra = {}) => map.addLayer({ id, type, source, paint, ...extra });
+  const zoomW = (a, b) => ['interpolate', ['linear'], ['zoom'], 4, a, 10, b];
+  tl('prov-line', 'line', 'provinces', { 'line-color': '#3a7690', 'line-width': 1, 'line-dasharray': [3, 2] });
+  tl('gcca-fill', 'fill', 'gcca_zones', { 'fill-color': ['case', ['==', ['get', 'spare_mw'], null], '#5a6b75', ['<=', ['get', 'spare_mw'], 0], '#ff5a4e', ['<', ['get', 'spare_mw'], 100], '#ffb547', '#3ddc84'], 'fill-opacity': 0.16 });
+  tl('gcca-line', 'line', 'gcca_zones', { 'line-color': '#3ddc84', 'line-opacity': 0.35, 'line-width': 0.8 });
+  tl('redz-fill', 'fill', 'redz', { 'fill-color': '#ff9adf', 'fill-opacity': 0.1 });
+  tl('redz-line', 'line', 'redz', { 'line-color': '#ff9adf', 'line-width': 1.5, 'line-dasharray': [2, 2] });
+  tl('prot-fill', 'fill', 'protected_areas', { 'fill-color': '#7bd389', 'fill-opacity': 0.18 });
+  tl('prot-line', 'line', 'protected_areas', { 'line-color': '#7bd389', 'line-width': 0.8, 'line-opacity': 0.6 });
+  tl('reea-fill', 'fill', 'reea_areas', { 'fill-color': ['match', ['get', 'technology'], 'Wind', '#b48cff', 'Solar PV', '#ffd84d', '#ff9adf'], 'fill-opacity': 0.22, 'fill-outline-color': '#b48cff' }, { minzoom: 8 });
+  tl('dx-lines', 'line', 'grid_lines', { 'line-color': '#ffb547', 'line-width': zoomW(0.6, 2), 'line-opacity': ['case', ['==', ['get', 'status'], 'commissioned'], 0.9, 0.45] }, { filter: ['==', ['get', 'network'], 'Dx'] });
+  tl('tx-lines', 'line', 'grid_lines', { 'line-color': '#4fb4d1', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, ['case', ['>=', ['get', 'kv'], 400], 1.6, 1], 10, ['case', ['>=', ['get', 'kv'], 400], 4, 2.5]], 'line-opacity': ['case', ['==', ['get', 'status'], 'commissioned'], 1, 0.45] }, { filter: ['==', ['get', 'network'], 'Tx'] });
+  tl('reea-pts', 'circle', 'reea_points', { 'circle-radius': zoomW(2.5, 6), 'circle-color': ['match', ['get', 'status'], ['Approved', 'In process'], ['match', ['get', 'technology'], 'Wind', '#b48cff', 'Solar PV', '#ffd84d', 'Wind and Solar PV', '#ff9adf', '#7fa3b0'], 'rgba(0,0,0,0)'], 'circle-stroke-color': ['match', ['get', 'technology'], 'Wind', '#b48cff', 'Solar PV', '#ffd84d', '#7fa3b0'], 'circle-stroke-width': 1 });
+  tl('dx-subs', 'circle', 'grid_subs', { 'circle-radius': zoomW(1.5, 5), 'circle-color': '#04070c', 'circle-stroke-color': '#ffb547', 'circle-stroke-width': 1.5 }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 6 });
+  tl('tx-subs', 'circle', 'grid_subs', { 'circle-radius': zoomW(3, 7), 'circle-color': '#04070c', 'circle-stroke-color': '#4fb4d1', 'circle-stroke-width': 2 }, { filter: ['all', ['==', ['get', 'network'], 'Tx'], ['!=', ['get', 'kind'], 'Generation Power Station']] });
+  const txt = { 'text-color': '#cfe9ef', 'text-halo-color': '#040d15', 'text-halo-width': 1.5 };
+  const font = ['Noto Sans Regular'];
+  tl('tx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
+  tl('dx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#ffd28a' }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 9.5, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
+  tl('tx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 9, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5 } });
+  tl('gcca-lab', 'symbol', 'gcca_zones', { ...txt, 'text-color': '#9fe8bd' }, { minzoom: 6, layout: { 'text-field': ['concat', ['get', 'substation'], '\n', ['case', ['==', ['get', 'spare_mw'], null], 'no GCCA row', ['concat', ['to-string', ['get', 'spare_mw']], ' MW spare']]], 'text-font': font, 'text-size': 11 } });
+  tl('redz-lab', 'symbol', 'redz', { ...txt, 'text-color': '#ffc2ec' }, { layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11 } });
+  map.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  tl('here-fill', 'fill', 'here', { 'fill-color': '#29d6f0', 'fill-opacity': 0.08 }, { filter: ['==', ['geometry-type'], 'Polygon'] });
+  tl('here-line', 'line', 'here', { 'line-color': '#7ff3ff', 'line-width': 1.5, 'line-dasharray': [3, 2] }, { filter: ['==', ['geometry-type'], 'Polygon'] });
+  tl('here-pt', 'circle', 'here', { 'circle-radius': 6, 'circle-color': '#7ff3ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }, { filter: ['==', ['geometry-type'], 'Point'] });
+  applyVis();
+  ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'gcca-fill', 'prot-fill', 'redz-fill'].forEach((id) => {
+    map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
+  });
+  $('maploading').hidden = true;
+  provTag();
+}
+function inRing(pt, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c; } return c; }
+function provinceAt(lon, lat) {
+  if (!provs) return '';
+  for (const f of provs.features) { const g = f.geometry, polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates; if (polys.some((p) => inRing([lon, lat], p[0]))) return f.properties.name; }
+  return '';
+}
+function provTag() { if (!map) return; const c = map.getCenter(); $('provtag').textContent = map.getZoom() > 5 ? provinceAt(c.lng, c.lat) : ''; }
+const pop = $('pop');
+function showPop(title, html, actions) {
+  pop.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(title)}</b><div style="white-space:pre-line">${html}</div>${actions || ''}`;
+  pop.style.display = 'block';
+}
+pop.addEventListener('click', (e) => {
+  if (e.target.closest('.x')) pop.style.display = 'none';
+  const ck = e.target.closest('[data-check]'); if (ck) { pop.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
+});
+const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}">Check this spot</button>`;
+function onMapClick(e) {
+  const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+  const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
+  const fs = map.queryRenderedFeatures(box, { layers: ids });
+  const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5);
+  const byL = (l) => fs.find((f) => f.layer.id === l);
+  let f;
+  if ((f = byL('reea-pts') || byL('reea-fill'))) {
+    const p = reeaById.get(f.properties.id)?.properties || f.properties;
+    return showPop(shortTitle(p.title || 'DFFE application'), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status || '')}\n${esc(p.local_mun || '')}${p.province ? ', ' + esc(p.province) : ''}\nDFFE reference ${esc(p.dffe_ref || '')}\n<span class="src">DFFE REEA 2025 Q3</span>`, checkBtn(lat, lon));
+  }
+  if ((f = byL('tx-subs') || byL('dx-subs'))) { const p = f.properties; return showPop(p.name || 'Substation', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}\n${esc(p.kind || '')}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon)); }
+  if ((f = byL('tx-lines') || byL('dx-lines'))) { const p = f.properties; return showPop(p.name || 'Line', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon)); }
+  if ((f = byL('redz-fill'))) return showPop('REDZ: ' + f.properties.name, `Renewable Energy Development Zone, phase ${f.properties.phase}`, checkBtn(lat, lon));
+  if ((f = byL('prot-fill'))) return showPop(f.properties.name || 'Protected area', esc(f.properties.site_type || ''), checkBtn(lat, lon));
+  if ((f = byL('gcca-fill'))) { const p = f.properties; return showPop('GCCA zone: ' + p.substation, gccaText(p), checkBtn(lat, lon)); }
+  showPop(`${lat.toFixed(5)}, ${lon.toFixed(5)}`, esc(provinceAt(lon, lat) || ''), checkBtn(lat, lon));
+}
+function gccaText(p) {
+  if (p.spare_mw == null || p.spare_mw === 'null') return 'No capacity row in the GCCA 2025 table for this zone.';
+  return `Spare: ${n0(p.spare_mw)} MW (lowest of the three limits)\nSubstation ${n0(p.sub_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW\n<span class="src">NTCSA GCCA 2025, 31 October 2025</span>`;
+}
+function shortTitle(t) {
+  t = String(t).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+  t = t.replace(/^(the )?(proposed )?(establishment|development|construction) of (the |a |an )?/i, '').replace(/^(the )?proposed /i, '');
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  const m = t.search(/(\s(within|near|on a site|on the farm|on farm|on portion|on the remainder|located|situated|in the|at|\()|,|\s-)/i);
+  if (m >= 12) t = t.slice(0, m);
+  if (t.length > 60) t = t.slice(0, 60).replace(/\s\S*$/, '') + '...';
+  return t.replace(/[ ,.-]+$/, '');
+}
+function circle(lat, lon, km) {
+  const pts = []; for (let i = 0; i <= 64; i++) { const a = (i / 64) * 2 * Math.PI; pts.push([lon + (km / (111.32 * Math.cos((lat * Math.PI) / 180))) * Math.sin(a), lat + (km / 111.32) * Math.cos(a)]); }
+  return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [pts] }, properties: {} };
+}
+async function showHere(lat, lon) {
+  await ensureMap();
+  map.getSource('here').setData({ type: 'FeatureCollection', features: [circle(lat, lon, 10), { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: {} }] });
+  map.resize();
+  map.fitBounds([[lon - 0.25, lat - 0.2], [lon + 0.25, lat + 0.2]], { padding: 20, duration: 900 });
+}
+
+/* ---------------- Site check card ---------------- */
+let card = null, hgt = +(localStorage.getItem('vHgt') || 150);
+const spare = (g) => (g && g.substation_limit_mw != null ? Math.min(+g.substation_limit_mw || 0, +g.local_area_limit_mw || 0, +g.supply_area_limit_mw || 0) : null);
+const placeText = (r) => r?.place ? [r.place.local_mun, r.place.district, r.place.province].filter(Boolean).join(', ') : '';
+function lastCheck() { try { return JSON.parse(store.getItem('v_last') || 'null'); } catch (e) { return null; } }
+async function hereNow() {
+  goTo(pageIdx('Map'));
+  play('locating'); $('vsay').textContent = 'Getting your location';
+  if (!navigator.geolocation) { play('nogps'); $('vsay').textContent = 'This device gives no location.'; return; }
+  navigator.geolocation.getCurrentPosition(
+    (p) => check(+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5), 'Current location', Math.round(p.coords.accuracy)),
+    () => { play('nogps'); $('vsay').textContent = "I can't get your location. Check that location is on for Veronica."; },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+}
+$('herebtn').addEventListener('click', hereNow);
+$('qaHere').addEventListener('click', hereNow);
+async function check(lat, lon, title, acc) {
+  goTo(pageIdx('Map'));
+  if (title !== 'Current location') play('checking');
+  card = { lat, lon, title, acc, at: Date.now(), wind: null, solar: null, rep: null, loading: true };
+  renderCard(); showHere(lat, lon);
+  const res = await resourceAt(lat, lon).catch(() => null);
+  if (res) { card.wind = res.wind; card.solar = res.solar; card.res = res.res; }
+  renderCard();
+  if (navigator.onLine) {
+    const { data, error } = await sb.rpc('site_report', { lat, lon, radius_km: 25 });
+    if (!error) card.rep = data; else card.err = error.message;
+  } else { card.err = 'offline'; play('offline'); }
+  card.loading = false; renderCard();
+  if (card.rep) { store.setItem('v_last', JSON.stringify(card)); renderKpis(); dashFor(card.lat, card.lon); play('ready'); }
+  $('vsay').textContent = '';
+}
+function tlEnv(r) {
+  const out = [];
+  const pa = r.protected || [];
+  const inside = pa.filter((x) => +x.km === 0), near = pa.filter((x) => +x.km > 0 && +x.km <= 5);
+  out.push(inside.length ? ['r', `Inside ${inside.map((x) => x.name + ' (' + (x.site_type || '') + ')').join(', ')}`] : near.length ? ['a', `Protected area ${n1(near[0].km)} km away: ${near[0].name}`] : pa.length ? ['g', `Nearest protected area ${n1(pa[0].km)} km: ${pa[0].name}`] : ['g', 'No protected area within 10 km']);
+  out.push(r.redz?.length ? ['g', `Inside REDZ: ${r.redz.map((z) => z.name).join(', ')}`] : ['a', 'Not inside a REDZ (full environmental process applies)']);
+  const d = r.dffe || {};
+  out.push([d.count > 10 ? 'a' : 'g', `${d.count || 0} DFFE applications within 25 km, ${n0(d.approved_mw)} MW approved`]);
+  return out;
+}
+function renderCard() {
+  const c = card; if (!c) return;
+  const w = c.wind?.[hgt], s = c.solar, r = c.rep;
+  const g = r?.gcca, sp = spare(g);
+  const gl = sp == null ? 'a' : sp <= 0 ? 'r' : sp < 100 ? 'a' : 'g';
+  const loading = '<span class="note">checking</span>';
+  $('sheet').innerHTML = `
+    <div class="sh-top"><b>${esc(c.title)}</b><span class="sh-btns"><button type="button" class="x" id="shmin" aria-label="Shrink card">&#8964;</button><button type="button" class="x" id="shx" aria-label="Close">&times;</button></span></div>
+    <div class="sh-body">
+    <div class="sh-gps">${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}${c.acc ? ` <span class="src">GPS within ${n0(c.acc)} m</span>` : ''}</div>
+    <div class="sh-big">${r ? esc(placeText(r)) : c.loading ? loading : ''}</div>
+    <div class="sh-big"><span class="src">Farm name and number: the cadastre lookup comes in the next build step</span></div>
+    <div class="sh-row"><span>Wind, 10 km circle</span><span class="hg">${[100, 150, 200].map((v) => `<button type="button" data-h="${v}" aria-pressed="${v === hgt}">${v} m</button>`).join('')}</span></div>
+    <div class="sh-big">${w ? `<b>${n1(w.avg)}</b> m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} <i>Global Wind Atlas 4, ${esc(c.res)}</i>` : c.loading ? loading : '<span class="note">No wind figure here (outside South Africa or no data)</span>'}</div>
+    <div class="sh-row"><span>Solar</span></div>
+    <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
+    <div class="sh-row"><span>Grid</span></div>
+    <div class="sh-big">${r ? `
+      <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>
+      ${r.tx_subs?.[0] ? `Tx ${esc(r.tx_subs[0].name)}, ${n0(r.tx_subs[0].kv)} kV: ${n1(r.tx_subs[0].km)} km ${compass(r.tx_subs[0].deg)}<br>` : ''}
+      ${r.dx_subs?.[0] ? `Dx ${esc(r.dx_subs[0].name)}, ${n0(r.dx_subs[0].kv)} kV: ${n1(r.dx_subs[0].km)} km ${compass(r.dx_subs[0].deg)}<br>` : ''}
+      ${r.lines?.[0] ? `Line ${esc(r.lines[0].name)}: ${n1(r.lines[0].km)} km` : ''} <i>Eskom grid file, private</i>`
+      : c.loading ? loading : `<span class="note">${c.err === 'offline' ? 'Needs signal' : 'Could not reach the database. ' + esc(c.err || '')}</span>`}</div>
+    <div class="sh-row"><span>Environmental screening</span></div>
+    <div class="sh-big">${r ? tlEnv(r).map(([k, t]) => `<div><span class="tl ${k}"></span>${esc(t)}</div>`).join('') + '<i>DFFE SAPAD and SACAD 2025 Q3, REDZ, REEA 2025 Q3. A first screen only, not the DFFE screening tool report.</i>' : c.loading ? loading : '<span class="note">Needs signal</span>'}</div>
+    <div class="sh-row"><span>Share this</span></div>
+    <div class="share"><button type="button" id="shnative">Share to any app</button><a id="shwa" target="_blank" rel="noopener">WhatsApp</a><a id="shmail" target="_blank" rel="noopener">Email</a><button type="button" id="shcopy">Copy</button></div>
+    <i class="src">Shared text leaves out the private Eskom grid details.</i>
+    </div>`;
+  const t = shareText(); $('shwa').href = 'https://wa.me/?text=' + encodeURIComponent(t);
+  $('shmail').href = `mailto:?subject=${encodeURIComponent('Veronica site check')}&body=${encodeURIComponent(t)}`;
+  $('sheet').classList.add('open');
+}
+function shareText() {
+  const c = card, w = c.wind?.[hgt], s = c.solar, r = c.rep, g = r?.gcca;
+  return [`Site check (Veronica)`, `GPS: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`, r ? `Place: ${placeText(r)}` : '', `Map: https://maps.google.com/?q=${c.lat.toFixed(5)},${c.lon.toFixed(5)}`,
+    w ? `Wind at ${hgt} m, 10 km circle: ${n1(w.avg)} m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} (Global Wind Atlas 4, DTU)` : '',
+    s && s.GHI ? `Solar: ${n0(s.GHI)} kWh/m2 a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)} degrees (Global Solar Atlas)` : '',
+    g ? `Grid capacity (NTCSA GCCA 2025): ${g.zone} zone, ${n0(spare(g))} MW spare` : '',
+    r?.dffe ? `DFFE applications within 25 km: ${r.dffe.count}` : ''].filter(Boolean).join('\n');
+}
+$('sheet').addEventListener('click', (e) => {
+  if (e.target.id === 'shx') { $('sheet').classList.remove('open'); map?.getSource('here')?.setData({ type: 'FeatureCollection', features: [] }); }
+  if (e.target.id === 'shmin' || e.target.closest('.sh-top b')) $('sheet').classList.toggle('min');
+  const hb = e.target.closest('[data-h]'); if (hb) { hgt = +hb.dataset.h; localStorage.setItem('vHgt', hgt); renderCard(); }
+  if (e.target.id === 'shcopy' || e.target.id === 'shnative') {
+    const txt = shareText();
+    const copy = () => navigator.clipboard.writeText(txt).then(() => note('Copied. Paste it into WhatsApp, SMS or email.'), () => note('Copy was blocked.'));
+    if (e.target.id === 'shnative' && navigator.share) navigator.share({ title: 'Veronica site check', text: txt }).catch(() => {}); else copy();
+  }
+});
+
+/* ---------------- Dashboard ---------------- */
+let drad = 50, dloc = null;
+async function dashFor(lat, lon) {
+  dloc = { lat, lon };
+  $('rads').innerHTML = [25, 50, 100].map((r) => `<button type="button" data-rad="${r}" aria-pressed="${r === drad}">${r} km</button>`).join('');
+  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, within ${drad} km. Loading`;
+  const { data: r, error } = await sb.rpc('site_report', { lat, lon, radius_km: drad });
+  if (error) { $('dloc').textContent = 'Could not reach the database. ' + error.message; return; }
+  const g = r.gcca, sp = spare(g), d = r.dffe;
+  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, ${placeText(r)}, within ${drad} km`;
+  $('dk').innerHTML = `<div><b class="${sp === 0 ? 'full' : ''}">${g ? (sp === 0 ? 'Full' : n0(sp)) : 'n/a'}</b><span>${g ? 'MW spare, ' + esc(g.zone) : 'Outside GCCA zones'}</span></div><div><b>${d.count}</b><span>DFFE applications</span></div><div><b>${n0(d.approved_mw)}</b><span>MW approved (at least)</span></div><div><b>${d.in_process}</b><span>Still in process</span></div>`;
+  const cnt = {}; Object.entries(d.by_tech || {}).forEach(([t, n]) => { const k = /Wind/.test(t) && !/Solar|PV/.test(t) ? 'Wind' : /Solar|PV|CSP/.test(t) && !/Wind/.test(t) ? 'Solar' : /Wind/.test(t) ? 'Wind and solar' : 'Other'; cnt[k] = (cnt[k] || 0) + n; });
+  const cc = { Wind: '#b48cff', Solar: '#ffd84d', 'Wind and solar': '#ff9adf', Other: '#7fa3b0' }, tot = d.count || 1;
+  $('sbar').innerHTML = Object.keys(cc).filter((k) => cnt[k]).map((k) => `<i style="width:${(100 * cnt[k]) / tot}%;background:${cc[k]}"></i>`).join('');
+  $('leg').innerHTML = Object.keys(cc).filter((k) => cnt[k]).map((k) => `<span><i style="background:${cc[k]}"></i>${k} ${cnt[k]}</span>`).join('') || '<span>None in this circle</span>';
+  const seen = new Set(), uniq = (d.nearest || []).filter((p) => { const k = shortTitle(p.title).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  $('near').innerHTML = uniq.slice(0, 12).map((p) => `<button type="button" data-ri="${p.id}" data-ll="${p.lat},${p.lon}" style="--c:${TECH[p.technology] || '#7fa3b0'}"><b>${esc(shortTitle(p.title))}</b><em>${n0(p.km)} km ${compass(p.deg)}</em><span>${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.status)}</span></button>`).join('') || '<p class="note">No DFFE applications in this circle.</p>';
+}
+$('rads').addEventListener('click', (e) => { const b = e.target.closest('[data-rad]'); if (!b || !dloc) return; drad = +b.dataset.rad; dashFor(dloc.lat, dloc.lon); });
+$('near').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ri]'); if (!b) return;
+  const [la, lo] = b.dataset.ll.split(',').map(Number);
+  on.env = 1; drawLayerBtns(); goTo(pageIdx('Map'));
+  await ensureMap(); applyVis(); map.resize();
+  map.flyTo({ center: [lo, la], zoom: 11 });
+  const p = reeaById.get(+b.dataset.ri)?.properties;
+  if (p) showPop(shortTitle(p.title), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || '')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status)}\nDFFE reference ${esc(p.dffe_ref)}`, checkBtn(la, lo));
+});
+
+/* ---------------- Health ---------------- */
+const SOURCES = [
+  ['Eskom grid (NTCSA and Distribution lines and substations)', 'Private file received, dated 25 June 2025. True vintage unknown. Never shared.'],
+  ['Grid capacity', 'NTCSA GCCA 2025, update of 31 October 2025'],
+  ['DFFE applications', 'DFFE REEA 2025 Q3'],
+  ['Protected areas', 'DFFE SAPAD and SACAD 2025 Q3'],
+  ['REDZ', 'DFFE REDZ phase 1 (2018) and phase 2 (2021)'],
+  ['Boundaries', 'Municipal Demarcation Board 2018'],
+  ['Wind', 'Data obtained from the Global Wind Atlas version 4.0, a free, web-based application developed, owned and operated by the Technical University of Denmark (DTU), released in partnership with the World Bank Group, using data provided by Vortex, with funding from ESMAP. globalwindatlas.info. CC BY 4.0'],
+  ['Solar', 'Global Solar Atlas 2.0, a free, web-based application developed and operated by Solargis on behalf of the World Bank Group, funded by ESMAP. globalsolaratlas.info. CC BY 4.0. Country data 2019.'],
+  ['Base map', 'OpenFreeMap, OpenMapTiles, OpenStreetMap contributors'],
+];
+let healthBusy = false;
+async function runHealth() {
+  if (healthBusy || !sb) return; healthBusy = true;
+  const rows = [];
+  const row = (ok, t, s) => rows.push(`<div class="hrow"><span class="tl ${ok}"></span><b>${esc(t)}</b><span>${esc(s)}</span></div>`);
+  const draw = () => ($('hlist').innerHTML = rows.join(''));
+  const { data: ses } = await sb.auth.getSession();
+  row(ses.session ? 'g' : 'r', 'Signed in', ses.session ? ses.session.user.email : 'Not signed in');
+  const v = vault(); row('g', 'Unlock', v?.wrapFp ? 'PIN and fingerprint' : 'PIN only. Add fingerprint below.');
+  row(navigator.onLine ? 'g' : 'a', 'Signal', navigator.onLine ? 'Online' : 'Offline. Wind and solar still work for areas already opened.');
+  draw();
+  const t0 = performance.now();
+  const { error } = navigator.onLine ? await sb.rpc('site_report', { lat: -34.05, lon: 24.91, radius_km: 1 }) : { error: { message: 'offline' } };
+  row(error ? 'r' : 'g', 'Database', error ? error.message : `Answered in ${n0(performance.now() - t0)} milliseconds`);
+  try {
+    const cache = await caches.open('v-layers'), keys = await cache.keys();
+    const tiles = keys.filter((k) => k.url.includes('/tiles/')).length;
+    row(keys.length ? 'g' : 'a', 'Data on this device', `${keys.length - tiles} map layers and ${tiles} wind and solar tiles stored`);
+  } catch (e) { row('a', 'Data on this device', 'Storage not available'); }
+  row('g', 'App version', VERSION + (navigator.serviceWorker?.controller ? ', works offline' : ''));
+  SOURCES.forEach(([a, b]) => row('g', a, b));
+  draw(); healthBusy = false;
+  if (!v?.wrapFp && window.PublicKeyCredential) $('hlist').insertAdjacentHTML('afterbegin', '<button type="button" class="btn sm" id="hfp">Add fingerprint</button>');
+}
+$('hrun').addEventListener('click', runHealth);
+$('hlist').addEventListener('click', async (e) => {
+  if (e.target.id !== 'hfp') return;
+  try { await enrolFp(); play('fpset'); note('Fingerprint saved'); runHealth(); }
+  catch (x) { note(x.message === 'noprf' ? 'This browser cannot use the fingerprint as a key. The PIN stays.' : 'Fingerprint not added.', 5000); }
+});
+$('hreload').addEventListener('click', async () => { await caches.delete('v-layers'); note('Map data cleared. Reloading.'); setTimeout(() => location.reload(), 900); });
+$('hforget').addEventListener('click', async () => { if (!confirm('Sign this device out? You will need a new email link.')) return; try { await sb.auth.signOut(); } catch (e) {} forget(); });
+
+/* ---------------- Start ---------------- */
+function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (linkInUrl) makeClient();
+boot();
+if (linkInUrl) setTimeout(toLogin, 300);
