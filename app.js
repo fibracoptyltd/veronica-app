@@ -330,7 +330,7 @@ function renderKpis() {
     : [['?', 'Wind'], ['?', 'Solar'], ['?', 'Nearest grid'], ['?', 'DFFE apps']];
   const hot = c && c.rep?.gcca && spare(c.rep.gcca) === 0 ? 2 : -1;
   $('kpis').innerHTML = k.map(([v, t], i) => `<div class="kpi${i === hot ? ' hot' : ''}"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join('');
-  $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No study yet. Tap NPFS/CL for where you stand, or tap any spot on the map and then NPFS/MP.';
+  $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No study yet. Tap NPFS-CL for where you stand, or tap any spot on the map and then NPFS-MP.';
 }
 let deferredInstall = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; $('qaInstall').hidden = false; });
@@ -521,7 +521,7 @@ pop.addEventListener('click', (e) => {
   if (e.target.closest('.x')) pop.style.display = 'none';
   const ck = e.target.closest('[data-check]'); if (ck) { pop.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
-const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS/MP<small class="sub">Feasibility study of this map point</small></button>`;
+const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS-MP<small class="sub">Feasibility study of this map point</small></button>`;
 function onMapClick(e) {
   const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
   const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
