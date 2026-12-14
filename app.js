@@ -358,6 +358,7 @@ function ensureMap() {
     map.on('load', async () => { await addData(); resolve(map); });
     map.on('click', onMapClick);
     map.on('moveend', provTag);
+    new ResizeObserver(() => map && map.resize()).observe($('mapbox'));
   });
   return mapReady;
 }
