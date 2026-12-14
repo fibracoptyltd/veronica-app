@@ -521,7 +521,7 @@ pop.addEventListener('click', (e) => {
   if (e.target.closest('.x')) pop.style.display = 'none';
   const ck = e.target.closest('[data-check]'); if (ck) { pop.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
-const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS-MP<small class="sub">Feasibility study of this map point</small></button>`;
+const checkBtn = (lat, lon) => `<button type="button" class="btn sm npfs" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS-MP<small class="sub">Feasibility study of this map point</small></button>`;
 function onMapClick(e) {
   const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
   const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
