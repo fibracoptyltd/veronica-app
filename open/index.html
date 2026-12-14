@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en-ZA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Open Veronica</title>
+<style>
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 20%,#07283a 0,#020a12 40%,#000 80%);color:#e6f3f7;font:17px/1.5 system-ui,sans-serif;display:grid;place-items:center;padding:24px;box-sizing:border-box;text-align:center}
+.w{max-width:420px}
+img{width:110px;height:110px;border-radius:26px;box-shadow:0 0 40px #29d6f088}
+h1{letter-spacing:.3em;color:#effdff;text-shadow:0 0 12px #29d6f0,0 0 30px #29d6f0;margin:16px 0 8px}
+a.b{display:block;margin:24px 0 12px;padding:18px;border-radius:14px;background:#29d6f0;color:#03121a;font-weight:700;font-size:20px;text-decoration:none;box-shadow:0 0 24px #29d6f088}
+.n{color:#86a9b6;font-size:14px}
+</style>
+</head>
+<body>
+<div class="w">
+  <img src="../icons/icon-192.png" alt="">
+  <h1>VERONICA</h1>
+  <p id="msg">Signed in. Tap the button to open Veronica.</p>
+  <a class="b" id="go" href="#">Open Veronica</a>
+  <p class="n" id="sub">If nothing happens, check that the Veronica app is installed.</p>
+</div>
+<script>
+// The sign-in link lands here. This page passes it to the Veronica app on the phone and keeps nothing.
+const h = location.hash.slice(1), q = new URLSearchParams(h);
+history.replaceState(null, '', location.pathname);
+const go = document.getElementById('go');
+if (!q.get('access_token')) {
+  document.getElementById('msg').textContent = q.get('error_description') ? 'That sign-in link did not work: ' + q.get('error_description') + '.' : 'No sign-in found in this link.';
+  document.getElementById('sub').textContent = 'Open Veronica and ask for a new sign-in link.';
+  go.textContent = 'Open Veronica';
+  go.href = 'intent://login#Intent;scheme=za.co.eastener.veronica;package=za.co.eastener.veronica;end';
+} else {
+  go.href = 'intent://login?' + h + '#Intent;scheme=za.co.eastener.veronica;package=za.co.eastener.veronica;end';
+}
+</script>
+</body>
+</html>
