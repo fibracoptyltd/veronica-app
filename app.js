@@ -305,7 +305,8 @@ function mark() {
   const n = pages[cur].dataset.name;
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
-  pager.style.overflowX = n === 'Map' ? 'hidden' : '';
+  pager.style.overflowX = n === 'Map' || n === 'Resource' ? 'hidden' : '';
+  if (n === 'Resource') ensureRes();
   if (n === 'Health') runHealth();
 }
 pager.addEventListener('scroll', () => {
@@ -325,7 +326,7 @@ $('nav').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, {
 $('nav').addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 40) goTo(cur + (dx < 0 ? 1 : -1)); sx = null; });
 document.addEventListener('keydown', (e) => { if (e.target.matches('input') || !$('login').classList.contains('gone')) return; if (e.key === 'ArrowRight') goTo(cur + 1); if (e.key === 'ArrowLeft') goTo(cur - 1); });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) goTo(pageIdx(b.dataset.go)); });
-const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Health: 'b_health' };
+const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Resource: 'b_map', Health: 'b_health' };
 $('brief').addEventListener('click', () => play(BRIEF[pages[cur].dataset.name]));
 
 /* ---------------- Home ---------------- */
@@ -836,4 +837,79 @@ $('eplist').addEventListener('click', async (e) => {
   const x = PROJ[+b.dataset.i]; goTo(pageIdx('Map'));
   const m = await ensureMap(); if (!on.mine) { on.mine = 1; localStorage.setItem('vLayers', JSON.stringify(on)); drawLayerBtns(); applyVis(); }
   setTimeout(() => m.fitBounds([[x.bbox[0], x.bbox[1]], [x.bbox[2], x.bbox[3]]], { padding: 40, maxZoom: 13, duration: 1200 }), 350);
+});
+
+/* ---------------- Resource map: where the sun and the wind are best ----------------
+   Coloured from the Global Solar Atlas and Global Wind Atlas grid already stored for the site card (5 km cells). */
+const RAMP = {
+  solar: { unit: 'kWh per kWp a year', stops: [[1500, '#1b2a6b'], [1650, '#1f8a9c'], [1750, '#7fd36b'], [1850, '#ffd84d'], [1930, '#ff8c1a'], [2000, '#d7191c']] },
+  wind: { unit: 'm/s average', stops: [[4.5, '#1b2a6b'], [5.5, '#1f8a9c'], [6.5, '#7fd36b'], [7.5, '#ffd84d'], [8.5, '#ff8c1a'], [9.5, '#d7191c']] },
+};
+let rmap = null, rReady = null, rGrid = null;
+const rSet = JSON.parse(localStorage.getItem('vRes') || '{"k":"solar","h":150}');
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function rampAt(stops, v) {
+  if (v <= stops[0][0]) return hex(stops[0][1]);
+  for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) { const [a, ca] = stops[i - 1], [b, cb] = stops[i], t = (v - a) / (b - a), x = hex(ca), y = hex(cb); return x.map((q, j) => Math.round(q + (y[j] - q) * t)); }
+  return hex(stops[stops.length - 1][1]);
+}
+const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+function resImage() {
+  const { h, a } = rGrid, li = rSet.k === 'solar' ? LAYERS_RG.indexOf('PVOUT') : LAYERS_RG.indexOf(`wind${rSet.h}_avg`), sc = rSet.k === 'solar' ? 1 : 0.01;
+  const stops = RAMP[rSet.k].stops, W = h.nx, H = h.ny * 2, N = h.north, S = h.north - h.ny * h.step;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d'), img = cx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    // Rows are placed by Web Mercator so the colours sit exactly under the right places on the map.
+    const m = mercY(N) + ((mercY(S) - mercY(N)) * (y + 0.5)) / H, lat = (Math.atan(Math.exp(m)) * 360) / Math.PI - 90;
+    const r = Math.min(h.ny - 1, Math.max(0, Math.floor((N - lat) / h.step)));
+    for (let x = 0; x < W; x++) {
+      const v = a[li * h.nx * h.ny + r * h.nx + x], o = (y * W + x) * 4;
+      if (!v) { img.data[o + 3] = 0; continue; }
+      const c = rampAt(stops, v * sc); img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0); return cv.toDataURL();
+}
+function drawRes() {
+  document.querySelectorAll('#rkind .rk').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === rSet.k)));
+  $('hubs').hidden = rSet.k !== 'wind';
+  document.querySelectorAll('#hubs button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.h === rSet.h)));
+  const R = RAMP[rSet.k], fmt = (v) => (rSet.k === 'solar' ? n0(v) : v.toFixed(1));
+  $('rbar').innerHTML = `<b>${rSet.k === 'solar' ? 'Solar yield' : 'Wind at ' + rSet.h + ' m'}</b><i style="background:linear-gradient(90deg,${R.stops.map((s) => s[1]).join(',')})"></i><span><em>${fmt(R.stops[0][0])}</em><em>${fmt(R.stops[R.stops.length - 1][0])}</em></span><small>${R.unit}</small>`;
+  if (rmap && rGrid && rmap.getSource('res')) rmap.getSource('res').updateImage({ url: resImage(), coordinates: resCorners() });
+}
+const resCorners = () => { const h = rGrid.h, E = h.west + h.nx * h.step, S = h.north - h.ny * h.step; return [[h.west, h.north], [E, h.north], [E, S], [h.west, S]]; };
+function ensureRes() {
+  if (rReady) return rReady;
+  drawRes();
+  rReady = new Promise((resolve) => {
+    rmap = new maplibregl.Map({ container: 'rmap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 }, attributionControl: { compact: true },
+      dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
+    rmap.touchZoomRotate.disableRotation();
+    rmap.on('error', (e) => mapLog('resource map: ' + (e.error?.message || 'unknown')));
+    new ResizeObserver(() => rmap && rmap.resize()).observe($('rbox'));
+    rmap.on('load', async () => {
+      try {
+        const h = await getFile('resource_grid.json', 'json', 365), a = new Uint16Array(await getFile('resource_grid.bin', 'bin', 365)); rGrid = { h, a };
+        const firstLabel = rmap.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+        rmap.addSource('res', { type: 'image', url: resImage(), coordinates: resCorners() });
+        rmap.addLayer({ id: 'res', type: 'raster', source: 'res', paint: { 'raster-opacity': 0.72, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, firstLabel);
+      } catch (e) { mapLog('resource map: ' + e.message); note('Could not load the wind and solar grid.'); }
+      resolve(rmap);
+    });
+    rmap.on('click', async (e) => {
+      const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5), p = $('rpop');
+      const r = await resourceAt(lat, lon).catch(() => null);
+      const t = !r ? 'No wind or solar figure here.' : rSet.k === 'solar' ? `Solar: <b>${n0(r.solar.PVOUT)}</b> kWh per kWp a year\nSunshine ${n0(r.solar.GHI)} kWh/m² a year, best tilt ${r.solar.OPTA}°` : `Wind at ${rSet.h} m: <b>${r.wind[rSet.h].avg.toFixed(1)}</b> m/s average\nBest ${r.wind[rSet.h].best.toFixed(1)}, weakest ${r.wind[rSet.h].weakest.toFixed(1)}`;
+      p.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${lat}, ${lon}</b><div style="white-space:pre-line">${t}\n<span class="src">${rSet.k === 'solar' ? 'Global Solar Atlas' : 'Global Wind Atlas 4'}, ${r ? r.res : ''}</span></div>${checkBtn(lat, lon)}`;
+      p.style.display = 'block';
+    });
+  });
+  return rReady;
+}
+$('rkind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (!b) return; rSet.k = b.dataset.k; localStorage.setItem('vRes', JSON.stringify(rSet)); drawRes(); });
+$('hubs').addEventListener('click', (e) => { const b = e.target.closest('[data-h]'); if (!b) return; rSet.h = +b.dataset.h; localStorage.setItem('vRes', JSON.stringify(rSet)); drawRes(); });
+$('rpop').addEventListener('click', (e) => {
+  const p = $('rpop'); if (e.target.closest('.x')) { p.style.display = 'none'; return; }
+  const ck = e.target.closest('[data-check]'); if (ck) { p.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });

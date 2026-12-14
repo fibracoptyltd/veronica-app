@@ -117,6 +117,19 @@
     </div>
   </section>
 
+  <section class="page wide" id="pRes" data-name="Resource">
+    <div class="card mapcard">
+      <div class="maphead"><div class="layers" id="rkind"><button type="button" class="lay rk" data-k="solar" style="--c:#ffd84d" aria-pressed="false">Solar</button><button type="button" class="lay rk" data-k="wind" style="--c:#b48cff" aria-pressed="false">Wind</button></div></div>
+      <div class="mapbox" id="rbox">
+        <div id="rmap" style="position:absolute;inset:0"></div>
+        <div class="hubs" id="hubs" hidden><button type="button" data-h="100">100 m</button><button type="button" data-h="150">150 m</button><button type="button" data-h="200">200 m</button></div>
+        <div class="rbar" id="rbar"></div>
+        <div class="pop" id="rpop"></div>
+        <div class="edge left" data-dir="-1" aria-hidden="true"></div><div class="edge right" data-dir="1" aria-hidden="true"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="page" id="pProj" data-name="Projects">
     <div class="card" style="flex:1 1 0;overflow:hidden;display:flex;flex-direction:column;gap:8px">
       <h2 style="margin:0">EastEner projects <small class="note" id="eplcount"></small></h2>

@@ -224,3 +224,16 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .ep span{font-size:11.5px;color:var(--soft);line-height:1.2}
 .ep small{font-size:10.5px;color:var(--soft);opacity:.75}
 #eplcount{font-size:13px;font-weight:400;margin-left:6px}
+/* Resource map: hub height buttons top right, colour bar bottom left. */
+#pRes .maphead .rk{min-height:40px;font-size:13px;font-weight:700;flex-direction:row;gap:8px}
+.hubs{position:absolute;top:8px;right:8px;z-index:4;display:flex;flex-direction:column;gap:6px}
+.hubs button{width:52px;height:34px;border-radius:17px;border:1px solid #ffffffaa;background:#04121bdd;color:#fff;font:600 12.5px Rajdhani,sans-serif;cursor:pointer}
+.hubs button[aria-pressed=true]{background:#fff;color:#03121a;box-shadow:0 0 10px #ffffff88}
+.rbar{position:absolute;left:8px;bottom:8px;z-index:4;width:min(56%,210px);background:#04121bdd;border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:11px;color:var(--soft);display:grid;gap:3px}
+.rbar b{color:var(--ink);font-size:12px}
+.rbar i{display:block;height:9px;border-radius:5px}
+.rbar span{display:flex;justify-content:space-between}
+.rbar em{font-style:normal;color:var(--ink)}
+#rpop{z-index:6}
+#pRes{padding-left:6px;padding-right:6px}
+#pRes .mapcard{padding:8px}
