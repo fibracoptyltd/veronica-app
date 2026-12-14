@@ -802,7 +802,7 @@ $('hlist').addEventListener('click', async (e) => {
   catch (x) { note(x.message === 'noprf' ? 'This browser cannot use the fingerprint as a key. The PIN stays.' : 'Fingerprint not added.', 5000); }
 });
 $('hreload').addEventListener('click', async () => { await caches.delete('v-layers'); note('Map data cleared. Reloading.'); setTimeout(() => location.reload(), 900); });
-$('hforget').addEventListener('click', async () => { if (!confirm('Sign this device out? You will need a new email link.')) return; try { await sb.auth.signOut(); } catch (e) {} forget(); });
+// No sign-out button: too easy to hit by accident. A lost phone is signed out from the server side instead.
 
 /* ---------------- Start ---------------- */
 function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); checkUpdate(); }
