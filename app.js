@@ -261,7 +261,7 @@ async function granted() {
   if (!sb) makeClient();
   const { data } = await sb.auth.getSession();
   if (!data.session) { forget(true); showMail('Your sign-in has expired.', 'Ask for a new sign-in link.'); return; }
-  setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); unlocked = true; if (widgetGo) { startApp(); runGo(); } else { greet(); startApp(); } }, 700);
+  setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); unlocked = true; setTimeout(loadProjects, 1500); if (widgetGo) { startApp(); runGo(); } else { greet(); startApp(); } }, 700);
 }
 function forget(keepScreen) {
   localStorage.removeItem(VK); mem.clear(); dataKey = null;
@@ -397,9 +397,10 @@ async function resourceAt(lat, lon) {
 
 /* ---------------- Map ---------------- */
 let map = null, mapReady = null, provs = null, reeaById = new Map();
-const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom', '#ffb547'], ['gcca', 'GCCA', '#3ddc84'], ['env', 'DFFE', '#b48cff'], ['prot', 'Parks', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
+const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom', '#ffb547'], ['gcca', 'GCCA', '#3ddc84'], ['env', 'DFFE', '#b48cff'], ['prot', 'Parks', '#7bd389'], ['redz', 'REDZ', '#ff9adf'], ['mine', 'Mine', '#ffffff']];
 const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
-const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
+if (on.mine === undefined) on.mine = 1;
+const GROUPS = { mine: ['mine-fill', 'mine-line', 'mine-pt', 'mine-lab'], tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
 function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); drawLegend(); }
 /* The colour key explains only the layers that are switched on. */
@@ -411,6 +412,7 @@ const KEY = {
   env: ['DFFE applications', [[sw('#b48cff'), 'Wind'], [sw('#ffd84d'), 'Solar PV'], [sw('#ff9adf'), 'Wind and solar'], [sw('#7fa3b0'), 'Other (CSP, hydro, biomass)'], [sw('#b48cff', 'ring'), 'Hollow: refused, lapsed or withdrawn'], [sw('#b48cff', 'box'), 'Shaded area: project footprint (zoom in)']]],
   prot: ['Parks: protected areas', [[sw('#7bd389', 'box'), 'National park, nature reserve or other protected area']]],
   redz: ['REDZ', [[sw('#ff9adf', 'line dash'), 'Renewable Energy Development Zone']]],
+  mine: ['Mine: EastEner projects (private)', [[sw('#ffffff', 'box'), 'Project area'], [sw('#ffffff', 'line'), 'Planned line or route'], [sw('#ffffff'), 'Point: substation, turbine or feature']]],
 };
 function drawLegend() {
   const ks = LAY.map(([k]) => k).filter((k) => on[k]);
@@ -520,7 +522,7 @@ function ensureMap(view) {
 }
 async function addData() {
   $('maploading').hidden = false;
-  const names = ['provinces', 'gcca_zones', 'redz', 'protected_areas', 'reea_areas', 'reea_points', 'grid_lines', 'grid_subs'];
+  const names = ['projects', 'provinces', 'gcca_zones', 'redz', 'protected_areas', 'reea_areas', 'reea_points', 'grid_lines', 'grid_subs'];
   const got = {};
   await Promise.all(names.map(async (n) => { try { got[n] = await getFile(n + '.geojson'); } catch (e) { got[n] = { type: 'FeatureCollection', features: [] }; note('Could not load ' + n + '. ' + (navigator.onLine ? '' : 'No signal.')); } }));
   provs = got.provinces;
@@ -550,6 +552,12 @@ async function addData() {
   tl('dx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#ffd28a' }, { filter: ['all', ['==', ['get', 'network'], 'Dx'], ['!=', ['get', 'name'], 'Unnamed line']], minzoom: 9.5, layout: lineLab });
   tl('gcca-lab', 'symbol', 'gcca_zones', { ...txt, 'text-color': '#9fe8bd' }, { minzoom: 6, layout: { 'text-field': ['concat', ['get', 'substation'], '\n', ['case', ['==', ['get', 'spare_mw'], null], 'no GCCA row', ['concat', ['to-string', ['get', 'spare_mw']], ' MW spare']]], 'text-font': font, 'text-size': 11 } });
   tl('redz-lab', 'symbol', 'redz', { ...txt, 'text-color': '#ffc2ec' }, { layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11 } });
+  // EastEner's own projects, in white, on top of everything else. Private to Wanro's login.
+  const poly = ['==', ['geometry-type'], 'Polygon'];
+  tl('mine-fill', 'fill', 'projects', { 'fill-color': '#ffffff', 'fill-opacity': 0.12 }, { filter: poly });
+  tl('mine-line', 'line', 'projects', { 'line-color': '#ffffff', 'line-width': zoomW(1.2, 2.5), 'line-opacity': 0.9 }, { filter: ['!=', ['geometry-type'], 'Point'] });
+  tl('mine-pt', 'circle', 'projects', { 'circle-radius': zoomW(2.5, 5), 'circle-color': '#ffffff', 'circle-stroke-color': '#04070c', 'circle-stroke-width': 1 }, { filter: ['==', ['geometry-type'], 'Point'], minzoom: 7 });
+  tl('mine-lab', 'symbol', 'projects', { ...txt, 'text-color': '#ffffff' }, { filter: poly, minzoom: 6, layout: { 'text-field': ['step', ['zoom'], ['get', 'project'], 11, ['get', 'part']], 'text-font': font, 'text-size': 12, 'text-optional': true } });
   map.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   tl('here-fill', 'fill', 'here', { 'fill-color': '#29d6f0', 'fill-opacity': 0.08 }, { filter: ['==', ['geometry-type'], 'Polygon'] });
   tl('here-line', 'line', 'here', { 'line-color': '#7ff3ff', 'line-width': 1.5, 'line-dasharray': [3, 2] }, { filter: ['==', ['geometry-type'], 'Polygon'] });
@@ -812,3 +820,20 @@ if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('s
 if (linkInUrl) makeClient();
 boot();
 if (linkInUrl) setTimeout(toLogin, 300);
+
+/* Projects page: Wanro's EastEner projects from his own KMZs (private file). Tap one and the map flies to it. */
+let PROJ = [];
+async function loadProjects() {
+  if (!sb || !unlocked) return;
+  try { PROJ = await getFile('projects.json', 'json', 1); } catch (e) { return; }
+  if (!provs) try { provs = await getFile('provinces.geojson'); } catch (e) {}
+  PROJ.sort((a, b) => a.name.localeCompare(b.name));
+  $('eplist').innerHTML = PROJ.map((x, i) => `<button type="button" class="ep" data-i="${i}"><b>${x.name}</b><span>${x.who ? x.who + ', ' : ''}${provinceAt((x.bbox[0] + x.bbox[2]) / 2, (x.bbox[1] + x.bbox[3]) / 2) || 'outside South Africa'}</span><small>${x.parts} shape${x.parts === 1 ? '' : 's'}</small></button>`).join('');
+  $('eplcount').textContent = PROJ.length + ' projects';
+}
+$('eplist').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-i]'); if (!b) return;
+  const x = PROJ[+b.dataset.i]; goTo(pageIdx('Map'));
+  const m = await ensureMap(); if (!on.mine) { on.mine = 1; localStorage.setItem('vLayers', JSON.stringify(on)); drawLayerBtns(); applyVis(); }
+  setTimeout(() => m.fitBounds([[x.bbox[0], x.bbox[1]], [x.bbox[2], x.bbox[3]]], { padding: 40, maxZoom: 13, duration: 1200 }), 350);
+});
