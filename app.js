@@ -387,11 +387,26 @@ async function resourceAt(lat, lon) {
 
 /* ---------------- Map ---------------- */
 let map = null, mapReady = null, provs = null, reeaById = new Map();
-const LAY = [['tx', 'Transmission (NTCSA)', '#4fb4d1'], ['dx', 'Distribution (Eskom)', '#ffb547'], ['gcca', 'Grid capacity', '#3ddc84'], ['env', 'DFFE applications', '#b48cff'], ['prot', 'Protected areas', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
+const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom', '#ffb547'], ['gcca', 'GCCA', '#3ddc84'], ['env', 'DFFE', '#b48cff'], ['prot', 'Protected', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
 const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
 const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
-function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); }
+function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); drawLegend(); }
+/* The colour key explains only the layers that are switched on. */
+const sw = (c, kind = 'dot') => `<i class="sw ${kind}" style="--c:${c}"></i>`;
+const KEY = {
+  tx: ['NTCSA transmission (Tx)', [[sw('#4fb4d1', 'line thick'), '400 kV and higher'], [sw('#4fb4d1', 'line'), 'Below 400 kV'], [sw('#4fb4d1', 'line faint'), 'Planned, not built yet'], [sw('#4fb4d1', 'ring'), 'Tx substation']]],
+  dx: ['Eskom distribution (Dx)', [[sw('#ffb547', 'line'), 'Dx line'], [sw('#ffb547', 'line faint'), 'Planned or not in service'], [sw('#ffb547', 'ring'), 'Dx substation (zoom in to see)']]],
+  gcca: ['GCCA grid capacity, spare MW', [[sw('#3ddc84', 'box'), '100 MW or more spare'], [sw('#ffb547', 'box'), '1 to 99 MW spare'], [sw('#ff5a4e', 'box'), 'No spare capacity'], [sw('#5a6b75', 'box'), 'Not in the GCCA table']]],
+  env: ['DFFE applications', [[sw('#b48cff'), 'Wind'], [sw('#ffd84d'), 'Solar PV'], [sw('#ff9adf'), 'Wind and solar'], [sw('#7fa3b0'), 'Other (CSP, hydro, biomass)'], [sw('#b48cff', 'ring'), 'Hollow: refused, lapsed or withdrawn'], [sw('#b48cff', 'box'), 'Shaded area: project footprint (zoom in)']]],
+  prot: ['Protected areas', [[sw('#7bd389', 'box'), 'Nature reserve or protected area']]],
+  redz: ['REDZ', [[sw('#ff9adf', 'line dash'), 'Renewable Energy Development Zone']]],
+};
+function drawLegend() {
+  const ks = LAY.map(([k]) => k).filter((k) => on[k]);
+  $('legend').innerHTML = ks.length ? ks.map((k) => `<b>${KEY[k][0]}</b>` + KEY[k][1].map(([i, t]) => `<div>${i}${t}</div>`).join('')).join('') : '<div>Switch on a layer to see its colours.</div>';
+}
+$('keybtn').addEventListener('click', () => { const l = $('legend'); l.hidden = !l.hidden; $('keybtn').setAttribute('aria-expanded', String(!l.hidden)); });
 drawLayerBtns();
 $('layers').addEventListener('click', (e) => {
   const b = e.target.closest('[data-l]'); if (!b) return;

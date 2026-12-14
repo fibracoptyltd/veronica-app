@@ -90,8 +90,7 @@
 
   <section class="page wide" id="pMap" data-name="Map">
     <div class="card mapcard">
-      <div class="maphead"><h2>Grid map</h2><button class="chip here npfs" id="herebtn" type="button" title="New project feasibility study, current location">&#9678; NPFS-CL</button></div>
-      <div class="layers" id="layers"></div>
+      <div class="maphead"><button class="chip here npfs" id="herebtn" type="button" title="New project feasibility study, current location">&#9678; NPFS-CL</button><div class="layers" id="layers"></div></div>
       <div class="vsay" id="vsay"></div>
       <div class="mapbox" id="mapbox">
         <div id="map"></div>
@@ -99,6 +98,8 @@
         <div class="sheet" id="sheet"></div>
         <div class="pop" id="pop"></div>
         <div class="maploading" id="maploading" hidden>Loading map layers</div>
+        <button class="keybtn" id="keybtn" type="button" aria-expanded="false">Key</button>
+        <div class="legend" id="legend" hidden></div>
       </div>
     </div>
   </section>
