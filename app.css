@@ -1,4 +1,4 @@
-:root{color-scheme:dark;--bg:#020509;--panel:#08111a;--panel2:#0c1823;--ink:#e6f3f7;--soft:#86a9b6;--glow:#29d6f0;--neon:#7ff3ff;--hot:#ff5a4e;--amber:#ffb547;--ok:#3ddc84;--violet:#b48cff;--line:#143040}
+﻿:root{color-scheme:dark;--bg:#020509;--panel:#08111a;--panel2:#0c1823;--ink:#e6f3f7;--soft:#86a9b6;--glow:#29d6f0;--neon:#7ff3ff;--hot:#ff5a4e;--amber:#ffb547;--ok:#3ddc84;--violet:#b48cff;--line:#143040}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0;background:radial-gradient(circle at 50% -20%,#0b2938 0,var(--bg) 60%);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif}
@@ -173,11 +173,11 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 
 /* projects and health */
 .eplist{display:grid;gap:8px;overflow-y:auto;min-height:0}
-.hlist{display:grid;gap:6px;overflow-y:auto;min-height:0;flex:1 1 0;align-content:start}
-.hrow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:13px}
-.hrow b{font-weight:600}.hrow span{grid-column:2;color:var(--soft);font-size:12px}
+.hlist{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;overflow-y:auto;overflow-x:hidden;min-height:0;flex:1 1 0;align-content:start}
+.hrow{display:grid;grid-template-columns:12px minmax(0,1fr);overflow-wrap:anywhere;gap:2px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:13px}
+.hrow b{font-weight:600;grid-column:2}.hrow span:not(.tl){grid-column:2;color:var(--soft);font-size:12px}
 .toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#0b1620;border:1px solid var(--glow);border-radius:12px;padding:10px 16px;font-size:14px;display:none;z-index:30;max-width:90vw;box-shadow:0 0 18px #29d6f055}
-.hrow .tl{grid-row:span 2;align-self:center;margin:0}
+.hrow .tl{grid-column:1;grid-row:1/span 2;align-self:start;margin:4px 0 0}
 
 .mapbox{touch-action:none}
 .upd{display:block;margin-top:8px;padding:10px;border-radius:12px;border:1px solid var(--amber);color:var(--amber);text-decoration:none;text-align:center;font-weight:600}
