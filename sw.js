@@ -1,4 +1,4 @@
-﻿// Veronica service worker: keeps the app working with no signal.
+// Veronica service worker: keeps the app working with no signal.
 const SHELL = 'v-shell-1.8.1';
 const MAPC = 'v-map';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',

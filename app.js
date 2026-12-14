@@ -1,4 +1,4 @@
-﻿import { SB_URL, SB_KEY, VERSION } from './config.js';
+import { SB_URL, SB_KEY, VERSION } from './config.js';
 const { createClient } = window.supabase;
 const CAP = window.Capacitor;
 const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
@@ -397,7 +397,7 @@ async function resourceAt(lat, lon) {
 
 /* ---------------- Map ---------------- */
 let map = null, mapReady = null, provs = null, reeaById = new Map();
-const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom', '#ffb547'], ['gcca', 'GCCA', '#3ddc84'], ['env', 'DFFE', '#b48cff'], ['prot', 'Protected', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
+const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom', '#ffb547'], ['gcca', 'GCCA', '#3ddc84'], ['env', 'DFFE', '#b48cff'], ['prot', 'Parks', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
 const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
 const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
@@ -409,7 +409,7 @@ const KEY = {
   dx: ['Eskom distribution (Dx)', [[sw('#ffb547', 'line'), 'Dx line'], [sw('#ffb547', 'line faint'), 'Planned or not in service'], [sw('#ffb547', 'ring'), 'Dx substation (zoom in to see)']]],
   gcca: ['GCCA grid capacity, spare MW', [[sw('#3ddc84', 'box'), '100 MW or more spare'], [sw('#ffb547', 'box'), '1 to 99 MW spare'], [sw('#ff5a4e', 'box'), 'No spare capacity'], [sw('#5a6b75', 'box'), 'Not in the GCCA table']]],
   env: ['DFFE applications', [[sw('#b48cff'), 'Wind'], [sw('#ffd84d'), 'Solar PV'], [sw('#ff9adf'), 'Wind and solar'], [sw('#7fa3b0'), 'Other (CSP, hydro, biomass)'], [sw('#b48cff', 'ring'), 'Hollow: refused, lapsed or withdrawn'], [sw('#b48cff', 'box'), 'Shaded area: project footprint (zoom in)']]],
-  prot: ['Protected areas', [[sw('#7bd389', 'box'), 'Nature reserve or protected area']]],
+  prot: ['Parks: protected areas', [[sw('#7bd389', 'box'), 'National park, nature reserve or other protected area']]],
   redz: ['REDZ', [[sw('#ff9adf', 'line dash'), 'Renewable Energy Development Zone']]],
 };
 function drawLegend() {
@@ -683,7 +683,7 @@ function renderCard() {
     <div class="sh-row"><span>Wind, 10 km circle</span><span class="hg">${[100, 150, 200].map((v) => `<button type="button" data-h="${v}" aria-pressed="${v === hgt}">${v} m</button>`).join('')}</span></div>
     <div class="sh-big">${w ? `<b>${n1(w.avg)}</b> m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} <i>Global Wind Atlas 4, ${esc(c.res)}</i>` : c.loading ? loading : '<span class="note">No wind figure here (outside South Africa or no data)</span>'}</div>
     <div class="sh-row"><span>Solar</span></div>
-    <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/mÂ² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}Â° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
+    <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
     <div class="sh-row"><span>Grid</span></div>
     <div class="sh-big">${r ? `
       <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>
