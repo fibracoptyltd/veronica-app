@@ -281,7 +281,7 @@ document.addEventListener('visibilitychange', () => {
 const pager = $('pager');
 const pages = [...pager.querySelectorAll('.page')];
 $('nav').innerHTML = '<button class="arr" type="button" id="prev" aria-label="Previous page">&#8249;</button>' +
-  pages.map((p, i) => `<button class="pg" type="button" data-p="${i}">${p.dataset.short || p.dataset.name}</button>`).join('') +
+  pages.map((p, i) => `<button class="pg dot" type="button" data-p="${i}" aria-label="${p.dataset.name}" title="${p.dataset.name}"></button>`).join('') +
   '<button class="arr" type="button" id="next" aria-label="Next page">&#8250;</button>';
 let cur = 0;
 const pageIdx = (name) => pages.findIndex((p) => p.dataset.name === name);

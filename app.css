@@ -212,3 +212,11 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .nav{padding:3px 8px 5px}
 .nav button.pg{min-height:34px}
 .nav .arr{width:34px;height:34px}
+
+/* Page bar without words: one dot per page, the current one glows. The page title at the top says where you are. */
+.nav{gap:2px;padding:2px 8px 4px}
+.nav button.pg.dot{min-height:30px;width:30px;padding:0;border:none;display:grid;place-items:center}
+.nav button.pg.dot::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--line);transition:all .2s}
+.nav button.pg.dot[aria-current=true]{box-shadow:none;border:none}
+.nav button.pg.dot[aria-current=true]::after{width:22px;border-radius:5px;background:var(--glow);box-shadow:0 0 10px var(--glow)}
+.nav .arr{width:32px;height:32px}
