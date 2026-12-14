@@ -296,7 +296,6 @@ function mark() {
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
   pager.style.overflowX = n === 'Map' ? 'hidden' : '';
-  if (n === 'Map' && drawingStalled(1500)) rebuildMap('map frozen on return'); else if (n === 'Map' && gestureStuck()) unstick('coming back to the map');
   if (n === 'Health') runHealth();
 }
 pager.addEventListener('scroll', () => {
@@ -490,9 +489,6 @@ function ensureMap(view) {
       mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox'));
       // Android sometimes swallows the "finger lifted" signal. The map then thinks a pinch never ended and ignores
       // every new touch. When a new touch starts while the map still believes an old gesture is running, clear it.
-      const box = $('mapbox');
-      box.addEventListener('touchstart', (e) => { if (drawingStalled(1500)) return rebuildMap('map drawing stalled'); if (e.touches.length === 1 && gestureStuck()) unstick('a pinch that never ended'); }, { capture: true, passive: true });
-      box.addEventListener('touchend', (e) => { if (!e.touches.length) setTimeout(() => { if (drawingStalled(1200)) rebuildMap('map drawing stalled'); else if (gestureStuck()) unstick('fingers lifted but the map missed it'); }, 1500); }, { passive: true });
     }
   });
   return mapReady;
@@ -545,10 +541,12 @@ async function addData() {
 function inRing(pt, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c; } return c; }
 function provinceAt(lon, lat) {
   if (!provs) return '';
-  for (const f of provs.features) { const g = f.geometry, polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates; if (polys.some((p) => inRing([lon, lat], p[0]))) return f.properties.name; }
+  // Province outlines come in several shapes (one polygon, many polygons, or a mixed collection). Read them all safely.
+  const polysOf = (g) => !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : g.type === 'GeometryCollection' ? (g.geometries || []).flatMap(polysOf) : [];
+  for (const f of provs.features || []) { try { if (polysOf(f.geometry).some((p) => p && p[0] && inRing([lon, lat], p[0]))) return f.properties.name; } catch (e) {} }
   return '';
 }
-function provTag() { if (!map) return; const c = map.getCenter(); $('provtag').textContent = map.getZoom() > 5 ? provinceAt(c.lng, c.lat) : ''; }
+function provTag() { try { if (!map) return; const c = map.getCenter(); $('provtag').textContent = map.getZoom() > 5 ? provinceAt(c.lng, c.lat) : ''; } catch (e) {} }
 const pop = $('pop');
 function showPop(title, html, actions) {
   pop.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(title)}</b><div style="white-space:pre-line">${html}</div>${actions || ''}`;
