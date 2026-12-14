@@ -335,7 +335,7 @@ $('qaInstall').addEventListener('click', async () => { if (!deferredInstall) ret
 
 /* ---------------- Private layer files (only Wanro's login can read them), cached on this device ---------------- */
 async function getFile(name, kind = 'json', maxDays = 7) {
-  const cache = await caches.open('v-layers'), key = new Request('https://veronica.local/layers/' + name);
+  const cache = await caches.open('v-layers'), key = new Request('https://veronica.local/layers/' + name + (name.startsWith('tiles/') ? '' : '?v=' + VERSION));
   const hit = await cache.match(key);
   const fresh = hit && Date.now() - +(hit.headers.get('x-at') || 0) < maxDays * 864e5;
   if (hit && (fresh || !navigator.onLine)) return kind === 'json' ? hit.json() : hit.arrayBuffer();
@@ -377,7 +377,7 @@ async function resourceAt(lat, lon) {
 let map = null, mapReady = null, provs = null, reeaById = new Map();
 const LAY = [['tx', 'Transmission (NTCSA)', '#4fb4d1'], ['dx', 'Distribution (Eskom)', '#ffb547'], ['gcca', 'Grid capacity', '#3ddc84'], ['env', 'DFFE applications', '#b48cff'], ['prot', 'Protected areas', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
 const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
-const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
+const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
 function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); }
 drawLayerBtns();
@@ -442,7 +442,9 @@ async function addData() {
   const font = ['Noto Sans Regular'];
   tl('tx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
   tl('dx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#ffd28a' }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 9.5, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
-  tl('tx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 9, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5 } });
+  const lineLab = { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'symbol-spacing': 350, 'text-max-angle': 60, 'text-keep-upright': true, 'text-offset': [0, -0.8] };
+  tl('tx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: lineLab });
+  tl('dx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#ffd28a' }, { filter: ['all', ['==', ['get', 'network'], 'Dx'], ['!=', ['get', 'name'], 'Unnamed line']], minzoom: 9.5, layout: lineLab });
   tl('gcca-lab', 'symbol', 'gcca_zones', { ...txt, 'text-color': '#9fe8bd' }, { minzoom: 6, layout: { 'text-field': ['concat', ['get', 'substation'], '\n', ['case', ['==', ['get', 'spare_mw'], null], 'no GCCA row', ['concat', ['to-string', ['get', 'spare_mw']], ' MW spare']]], 'text-font': font, 'text-size': 11 } });
   tl('redz-lab', 'symbol', 'redz', { ...txt, 'text-color': '#ffc2ec' }, { layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11 } });
   map.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
