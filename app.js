@@ -284,6 +284,8 @@ function mark() {
   $('nav').querySelectorAll('.pg').forEach((b, i) => b.setAttribute('aria-current', i === cur));
   const n = pages[cur].dataset.name;
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
+  // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
+  pager.style.overflowX = n === 'Map' ? 'hidden' : '';
   if (n === 'Health') runHealth();
 }
 pager.addEventListener('scroll', () => {
@@ -692,10 +694,6 @@ $('hforget').addEventListener('click', async () => { if (!confirm('Sign this dev
 /* ---------------- Start ---------------- */
 function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); checkUpdate(); }
 /* While a finger is on the map, the page swipe stays still so pinch and pan go to the map only. */
-$('mapbox').addEventListener('touchstart', () => { pager.style.overflowX = 'hidden'; }, { passive: true });
-const freePager = () => { pager.style.overflowX = ''; };
-$('mapbox').addEventListener('touchend', (e) => { if (!e.touches.length) freePager(); }, { passive: true });
-$('mapbox').addEventListener('touchcancel', freePager, { passive: true });
 /* Tells you when a newer install file is on the download page. */
 async function checkUpdate() {
   if (!NATIVE || !navigator.onLine) return;
