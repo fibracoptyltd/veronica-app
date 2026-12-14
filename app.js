@@ -190,8 +190,18 @@ $('sendlink').addEventListener('click', async () => {
   showMail('Link sent to wanro@eastener.co.za', 'Open the email "Your Magic Link" from Supabase Auth on this device and tap "Log In". It works once, within one hour.', false);
 });
 /* Android app: the email's Log In button opens Veronica directly with the sign-in inside the link. */
+/* Widget buttons open Veronica with a link like za.co.eastener.veronica://go/npfs. The action waits until you are unlocked. */
+let widgetGo = null, unlocked = false;
+function runGo() {
+  const w = widgetGo; widgetGo = null; if (!w) return;
+  const at = (n) => pages.findIndex((p) => p.dataset.name.startsWith(n));
+  if (w === 'map') goTo(at('Map'));
+  else if (w === 'dash') goTo(at('Dash'));
+  else if (w === 'npfs') $('qaHere').click();
+}
 async function nativeLink(url) {
   if (!url || !url.startsWith('za.co.eastener.veronica://')) return;
+  if (url.startsWith('za.co.eastener.veronica://go/')) { widgetGo = url.split('/go/')[1].split(/[?#]/)[0]; if (unlocked) runGo(); return; }
   const q = new URLSearchParams((url.split('#')[1] || url.split('?')[1] || ''));
   $('boot').classList.add('gone'); $('skip').style.display = 'none';
   const l = $('login'); l.classList.remove('gone'); l.setAttribute('aria-hidden', 'false');
@@ -251,7 +261,7 @@ async function granted() {
   if (!sb) makeClient();
   const { data } = await sb.auth.getSession();
   if (!data.session) { forget(true); showMail('Your sign-in has expired.', 'Ask for a new sign-in link.'); return; }
-  setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); greet(); startApp(); }, 700);
+  setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); unlocked = true; if (widgetGo) { startApp(); runGo(); } else { greet(); startApp(); } }, 700);
 }
 function forget(keepScreen) {
   localStorage.removeItem(VK); mem.clear(); dataKey = null;
