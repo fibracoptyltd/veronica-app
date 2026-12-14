@@ -402,7 +402,7 @@ function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entr
 /* Problems with the map are written to a small log that the Health page shows. */
 function mapLog(t) {
   const l = JSON.parse(localStorage.getItem('vMapLog') || '[]');
-  const msg = String(t).slice(0, 140), now = new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' });
+  const msg = String(t).slice(0, 300), now = new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' });
   const m = l[0] && l[0].match(/^(\S+) (?:\((\d+)x\) )?(.*)$/);
   if (m && m[3] === msg) l[0] = now + ' (' + ((+m[2] || 1) + 1) + 'x) ' + msg; else l.unshift(now + ' ' + msg);
   localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 20)));
@@ -466,7 +466,7 @@ function unstick(why) {
   setTimeout(() => { if (gestureStuck()) rebuildMap('reset did not clear it'); }, 300);
 }
 // Any error inside the app goes into the map log, so a freeze shows its cause on the Health page.
-window.addEventListener('error', (e) => mapLog('error: ' + (e.message || '') + ' ' + (e.filename || '').split('/').pop() + ':' + (e.lineno || '')));
+window.addEventListener('error', (e) => mapLog('error: ' + (e.message || '') + ' at ' + String(e.error?.stack || '').split('\n').slice(1, 4).map((x) => x.trim().replace(/https?:\/\/[^ )]*\//, '')).join(' < ')));
 window.addEventListener('unhandledrejection', (e) => mapLog('error: ' + (e.reason?.message || e.reason || '')));
 function ensureMap(view) {
   if (mapReady) return mapReady;
@@ -534,7 +534,8 @@ async function addData() {
   tl('here-line', 'line', 'here', { 'line-color': '#7ff3ff', 'line-width': 1.5, 'line-dasharray': [3, 2] }, { filter: ['==', ['geometry-type'], 'Polygon'] });
   tl('here-pt', 'circle', 'here', { 'circle-radius': 6, 'circle-color': '#7ff3ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }, { filter: ['==', ['geometry-type'], 'Point'] });
   applyVis();
-  ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'gcca-fill', 'prot-fill', 'redz-fill'].forEach((id) => {
+  // Pointer cursor on a PC only. On the phone these hover checks ran a feature search on every touch, which can crash the map engine.
+  if (!NATIVE) ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'gcca-fill', 'prot-fill', 'redz-fill'].forEach((id) => {
     map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
   });
   $('maploading').hidden = true;
@@ -561,7 +562,8 @@ const checkBtn = (lat, lon) => `<button type="button" class="btn sm npfs" data-c
 function onMapClick(e) {
   const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
   const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
-  const fs = map.queryRenderedFeatures(box, { layers: ids });
+  let fs = [];
+  try { fs = map.queryRenderedFeatures(box, { layers: ids }); } catch (err) { mapLog('tap search failed: ' + err.message); }
   const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5);
   const byL = (l) => fs.find((f) => f.layer.id === l);
   let f;
