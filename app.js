@@ -613,7 +613,8 @@ function onMapClick(e) {
 }
 function gccaText(p) {
   if (p.spare_mw == null || p.spare_mw === 'null') return 'No capacity row in the GCCA 2025 table for this zone.';
-  return `Spare: ${n0(p.spare_mw)} MW (lowest of the three limits)\nSubstation ${n0(p.sub_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW\n<span class="src">NTCSA GCCA 2025, 31 October 2025</span>`;
+  const q = p.pressure != null && p.pressure !== 'null' ? `\nQueue: ${n0(p.queue_mw)} MW of approved DFFE projects, ${(+p.pressure).toFixed(1)} times the spare capacity` : '';
+  return `Spare: ${n0(p.spare_mw)} MW (lowest of the four limits)\nSubstation ${n0(p.sub_mw)} MW, substation area ${n0(p.subarea_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW${q}\n<span class="src">NTCSA GCCA 2025, 31 October 2025. Queue from DFFE REEA 2025 Q3, amendments and grid line applications left out</span>`;
 }
 function shortTitle(t) {
   t = String(t).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
@@ -660,6 +661,7 @@ async function check(lat, lon, title, acc) {
   renderCard(); showHere(lat, lon);
   const res = await resourceAt(lat, lon).catch(() => null);
   if (res) { card.wind = res.wind; card.solar = res.solar; card.res = res.res; }
+  card.queue = await queueAt(lat, lon).catch(() => null);
   renderCard();
   if (navigator.onLine) {
     const { data, error } = await sb.rpc('site_report', { lat, lon, radius_km: 25 });
@@ -697,7 +699,7 @@ function renderCard() {
     <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
     <div class="sh-row"><span>Grid</span></div>
     <div class="sh-big">${r ? `
-      <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>
+      <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>${c.queue && c.queue.pressure != null ? `Queue: ${n0(c.queue.queue_mw)} MW approved DFFE projects, <b>${(+c.queue.pressure).toFixed(1)}x</b> the spare <i>REEA 2025 Q3</i><br>` : ''}
       ${r.tx_subs?.[0] ? `Tx ${esc(r.tx_subs[0].name)}, ${n0(r.tx_subs[0].kv)} kV: ${n1(r.tx_subs[0].km)} km ${compass(r.tx_subs[0].deg)}<br>` : ''}
       ${r.dx_subs?.[0] ? `Dx ${esc(r.dx_subs[0].name)}, ${n0(r.dx_subs[0].kv)} kV: ${n1(r.dx_subs[0].km)} km ${compass(r.dx_subs[0].deg)}<br>` : ''}
       ${r.lines?.[0] ? `Line ${esc(r.lines[0].name)}: ${n1(r.lines[0].km)} km` : ''} <i>Eskom grid file, private</i>`
@@ -963,3 +965,11 @@ $('spop').addEventListener('click', (e) => {
   const p = $('spop'); if (e.target.closest('.x')) { p.style.display = 'none'; return; }
   const ck = e.target.closest('[data-check]'); if (ck) { p.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
+
+/* Queue pressure for a point: the GCCA zone it falls in, with approved DFFE megawatts queuing behind it. */
+async function queueAt(lat, lon) {
+  const z = await getFile('gcca_zones.geojson');
+  const polys = (g) => !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  for (const f of z.features || []) if (polys(f.geometry).some((p) => p && p[0] && inRing([lon, lat], p[0]))) return f.properties;
+  return null;
+}
