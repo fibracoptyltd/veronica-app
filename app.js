@@ -393,7 +393,7 @@ function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entr
 function mapLog(t) {
   const l = JSON.parse(localStorage.getItem('vMapLog') || '[]');
   l.unshift(new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' }) + ' ' + String(t).slice(0, 140));
-  localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 12)));
+  localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 20)));
 }
 let lastHere = null, mapObserver = null;
 let lastRender = 0, rebuilding = false;
@@ -408,13 +408,25 @@ function drawingStalled(ms) { try { return !!(map && map.isMoving() && performan
 function gestureStuck() { try { const h = map && (map.handlers || map._handlers); return !!(h && h.isActive()); } catch (e) { return false; } }
 function unstick(why) {
   if (!map) return;
+  const h = map.handlers || map._handlers;
+  let names = '', busy = false;
+  try { names = h._handlers.filter((x) => x.handler.isActive()).map((x) => x.handlerName).join('+'); busy = !!h._updatingCamera; } catch (e) {}
   try {
+    // Full reset of every gesture in the map engine, including the "busy moving the camera" flag
+    // that stays on for good if anything goes wrong in the middle of a zoom.
+    h._updatingCamera = false;
+    h.stop(false);
     map.stop();
-    ['touchZoomRotate', 'dragPan', 'doubleClickZoom', 'scrollZoom', 'boxZoom', 'keyboard'].forEach((h) => { const x = map[h]; if (x && x.isEnabled()) { x.disable(); x.enable(); } });
+    ['touchZoomRotate', 'dragPan', 'doubleClickZoom', 'scrollZoom', 'boxZoom', 'keyboard', 'touchPitch'].forEach((k) => { const x = map[k]; if (x && x.isEnabled()) { x.disable(); x.enable(); } });
     map.touchZoomRotate.disableRotation();
-  } catch (e) {}
-  mapLog('touch reset: ' + why);
+  } catch (e) { mapLog('reset failed: ' + e.message); }
+  mapLog('touch reset (' + why + ') ' + (names || 'none') + (busy ? ' busy flag' : ''));
+  // If the engine still thinks a gesture is running, start the map afresh on the same spot.
+  setTimeout(() => { if (gestureStuck()) rebuildMap('reset did not clear it'); }, 300);
 }
+// Any error inside the app goes into the map log, so a freeze shows its cause on the Health page.
+window.addEventListener('error', (e) => mapLog('error: ' + (e.message || '') + ' ' + (e.filename || '').split('/').pop() + ':' + (e.lineno || '')));
+window.addEventListener('unhandledrejection', (e) => mapLog('error: ' + (e.reason?.message || e.reason || '')));
 function ensureMap(view) {
   if (mapReady) return mapReady;
   mapReady = new Promise((resolve) => {
