@@ -406,8 +406,31 @@ function mapLog(t) {
   const m = l[0] && l[0].match(/^(\S+) (?:\((\d+)x\) )?(.*)$/);
   if (m && m[3] === msg) l[0] = now + ' (' + ((+m[2] || 1) + 1) + 'x) ' + msg; else l.unshift(now + ' ' + msg);
   localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 20)));
+  try { dnote('LOG ' + msg); setTimeout(() => dflush(true), 50); } catch (e) {}
 }
 let lastHere = null, mapObserver = null;
+/* Map diagnostics. While the map page is open, a short record of touches, drawing and stalls goes every 10 seconds to
+   Wanro's private log (table diag, insert only). It holds no place names or figures, only what the map engine is doing. */
+const D = { ev: {}, long: 0, longMax: 0, renders: 0, notes: [] };
+function dnote(x) { D.notes.push(Math.round(performance.now() / 100) / 10 + ' ' + x); if (D.notes.length > 60) D.notes.shift(); }
+function activeNames() { try { return (map.handlers || map._handlers)._handlers.filter((x) => x.handler.isActive()).map((x) => x.handlerName).join('+'); } catch (e) { return '?'; } }
+['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointercancel'].forEach((t) => document.addEventListener(t, (e) => {
+  D.ev[t] = (D.ev[t] || 0) + 1;
+  if (t !== 'touchmove') dnote(t + (e.touches ? ' f' + e.touches.length : '') + (e.target.closest && e.target.closest('#mapbox') ? ' map' : ' off') + (map ? ' act:' + (activeNames() || '-') : ''));
+}, { capture: true, passive: true }));
+try { new PerformanceObserver((l) => l.getEntries().forEach((e) => { D.long++; D.longMax = Math.max(D.longMax, Math.round(e.duration)); if (e.duration > 250) dnote('slow ' + Math.round(e.duration) + 'ms'); })).observe({ entryTypes: ['longtask'] }); } catch (e) {}
+let dLast = 0;
+async function dflush(force) {
+  if (!sb || !unlocked || (!force && pages[cur]?.dataset.name !== 'Map')) return;
+  if (!D.notes.length && !force) return;
+  const snap = { ...D, ev: { ...D.ev }, notes: D.notes.slice(), z: map ? +map.getZoom().toFixed(2) : null, moving: map ? map.isMoving() : null, act: map ? activeNames() : null,
+    sinceDraw: map ? Math.round(performance.now() - lastRender) : null, log: JSON.parse(localStorage.getItem('vMapLog') || '[]').slice(0, 5),
+    dpr: devicePixelRatio, w: innerWidth, h: innerHeight, mem: navigator.deviceMemory || null, ua: navigator.userAgent.slice(0, 160) };
+  D.ev = {}; D.long = 0; D.longMax = 0; D.renders = 0; D.notes = [];
+  try { await sb.from('diag').insert({ v: VERSION, data: snap }); } catch (e) {}
+}
+setInterval(() => { if (map) dnote('tick z' + map.getZoom().toFixed(1) + (map.isMoving() ? ' moving' : '') + ' act:' + (activeNames() || '-') + ' draw-' + Math.round(performance.now() - lastRender) + 'ms'); }, 2000);
+setInterval(() => dflush(false), 10000);
 let lastRender = 0, rebuilding = false;
 /* Throws the frozen map away and draws a fresh one on the same spot. */
 let lastRebuild = 0;
@@ -459,7 +482,10 @@ function ensureMap(view) {
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
     // Phones sometimes drop the map's graphics memory. Rebuild the map where it was instead of leaving it frozen.
     const me = map; map.getCanvas().addEventListener('webglcontextlost', (ev) => { if (me._vGone || me !== map) return; ev.preventDefault(); rebuildMap('graphics memory lost'); });
-    map.on('render', () => { lastRender = performance.now(); });
+    map.on('render', () => { lastRender = performance.now(); D.renders++; });
+    map.on('movestart', () => dnote('movestart')); map.on('moveend', () => dnote('moveend z' + map.getZoom().toFixed(1)));
+    map.on('resize', () => dnote('resize')); map.on('webglcontextrestored', () => dnote('gl restored'));
+    dnote('map created');
     if (!mapObserver) {
       mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox'));
       // Android sometimes swallows the "finger lifted" signal. The map then thinks a pinch never ended and ignores
