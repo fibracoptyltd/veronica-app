@@ -330,7 +330,7 @@ function renderKpis() {
     : [['?', 'Wind'], ['?', 'Solar'], ['?', 'Nearest grid'], ['?', 'DFFE apps']];
   const hot = c && c.rep?.gcca && spare(c.rep.gcca) === 0 ? 2 : -1;
   $('kpis').innerHTML = k.map(([v, t], i) => `<div class="kpi${i === hot ? ' hot' : ''}"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join('');
-  $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No spot checked yet. Tap Current location.';
+  $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No study yet. Tap NPFS/CL for where you stand, or tap any spot on the map and then NPFS/MP.';
 }
 let deferredInstall = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; $('qaInstall').hidden = false; });
@@ -521,7 +521,7 @@ pop.addEventListener('click', (e) => {
   if (e.target.closest('.x')) pop.style.display = 'none';
   const ck = e.target.closest('[data-check]'); if (ck) { pop.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
-const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}">Check this spot</button>`;
+const checkBtn = (lat, lon) => `<button type="button" class="btn sm fill" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS/MP<small class="sub">Feasibility study of this map point</small></button>`;
 function onMapClick(e) {
   const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
   const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
@@ -575,7 +575,7 @@ async function hereNow() {
   play('locating'); $('vsay').textContent = 'Getting your location';
   if (!navigator.geolocation) { play('nogps'); $('vsay').textContent = 'This device gives no location.'; return; }
   navigator.geolocation.getCurrentPosition(
-    (p) => check(+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5), 'Current location', Math.round(p.coords.accuracy)),
+    (p) => check(+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5), 'Site where I stand', Math.round(p.coords.accuracy)),
     () => { play('nogps'); $('vsay').textContent = "I can't get your location. Check that location is on for Veronica."; },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
 }
@@ -583,7 +583,7 @@ $('herebtn').addEventListener('click', hereNow);
 $('qaHere').addEventListener('click', hereNow);
 async function check(lat, lon, title, acc) {
   goTo(pageIdx('Map'));
-  if (title !== 'Current location') play('checking');
+  if (title !== 'Site where I stand') play('checking');
   card = { lat, lon, title, acc, at: Date.now(), wind: null, solar: null, rep: null, loading: true };
   renderCard(); showHere(lat, lon);
   const res = await resourceAt(lat, lon).catch(() => null);
