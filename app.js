@@ -392,16 +392,24 @@ function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entr
 /* Problems with the map are written to a small log that the Health page shows. */
 function mapLog(t) {
   const l = JSON.parse(localStorage.getItem('vMapLog') || '[]');
-  l.unshift(new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' }) + ' ' + String(t).slice(0, 140));
+  const msg = String(t).slice(0, 140), now = new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' });
+  const m = l[0] && l[0].match(/^(\S+) (?:\((\d+)x\) )?(.*)$/);
+  if (m && m[3] === msg) l[0] = now + ' (' + ((+m[2] || 1) + 1) + 'x) ' + msg; else l.unshift(now + ' ' + msg);
   localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 20)));
 }
 let lastHere = null, mapObserver = null;
 let lastRender = 0, rebuilding = false;
 /* Throws the frozen map away and draws a fresh one on the same spot. */
+let lastRebuild = 0;
 function rebuildMap(why) {
-  if (!map || rebuilding) return; rebuilding = true; mapLog(why + ', map rebuilt');
+  if (!map || rebuilding) return;
+  // Never rebuild more than once every 10 seconds, so a fault can never turn into an endless loop.
+  if (Date.now() - lastRebuild < 10000) { mapLog(why + ', rebuild skipped (one just happened)'); return; }
+  rebuilding = true; lastRebuild = Date.now(); mapLog(why + ', map rebuilt');
   let v = null; try { v = { center: map.getCenter(), zoom: map.getZoom() }; } catch (e) {}
-  setTimeout(() => { try { map.remove(); } catch (x) {} map = null; mapReady = null; rebuilding = false; ensureMap(v); }, 200);
+  const old = map; old._vGone = true; map = null; mapReady = null;
+  // Removing the old map frees its graphics memory on purpose. That must not count as a fault.
+  setTimeout(() => { try { old.remove(); } catch (x) {} rebuilding = false; ensureMap(v); }, 200);
 }
 /* The map says it is moving but has drawn nothing for a while: its drawing has stalled. */
 function drawingStalled(ms) { try { return !!(map && map.isMoving() && performance.now() - lastRender > ms); } catch (e) { return false; } }
@@ -440,7 +448,7 @@ function ensureMap(view) {
     map.on('moveend', provTag);
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
     // Phones sometimes drop the map's graphics memory. Rebuild the map where it was instead of leaving it frozen.
-    map.getCanvas().addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); rebuildMap('graphics memory lost'); });
+    const me = map; map.getCanvas().addEventListener('webglcontextlost', (ev) => { if (me._vGone || me !== map) return; ev.preventDefault(); rebuildMap('graphics memory lost'); });
     map.on('render', () => { lastRender = performance.now(); });
     if (!mapObserver) {
       mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox'));
