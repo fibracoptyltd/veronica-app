@@ -220,3 +220,11 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .nav button.pg.dot[aria-current=true]{box-shadow:none;border:none}
 .nav button.pg.dot[aria-current=true]::after{width:22px;border-radius:5px;background:var(--glow);box-shadow:0 0 10px var(--glow)}
 .nav .arr{width:32px;height:32px}
+
+/* Edge strips on the map for changing page with a swipe. */
+.edge{position:absolute;top:44px;bottom:44px;width:22px;z-index:3;touch-action:none}
+.edge.left{left:0;background:linear-gradient(90deg,#29d6f033,transparent)}
+.edge.right{right:0;background:linear-gradient(270deg,#29d6f033,transparent)}
+.edge::after{content:"";position:absolute;top:50%;width:3px;height:44px;margin-top:-22px;border-radius:2px;background:var(--glow);opacity:.55;box-shadow:0 0 8px var(--glow)}
+.edge.left::after{left:3px}.edge.right::after{right:3px}
+.edge.right{top:84px}

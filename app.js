@@ -285,6 +285,16 @@ $('nav').innerHTML = '<button class="arr" type="button" id="prev" aria-label="Pr
   '<button class="arr" type="button" id="next" aria-label="Next page">&#8250;</button>';
 let cur = 0;
 const pageIdx = (name) => pages.findIndex((p) => p.dataset.name === name);
+/* On the map every touch moves the map. To change page from the map, swipe from the thin glowing strip at the left or right edge. */
+document.querySelectorAll('.edge').forEach((el) => {
+  let x0 = null;
+  el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; e.stopPropagation(); }, { passive: true });
+  el.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; e.stopPropagation();
+    if (Math.abs(dx) > 30) goTo(cur + (dx < 0 ? 1 : -1));
+  });
+});
 function goTo(i, instant) {
   cur = Math.max(0, Math.min(pages.length - 1, i));
   pager.scrollTo({ left: pages[cur].offsetLeft - pager.offsetLeft, behavior: instant ? 'auto' : 'smooth' });
