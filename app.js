@@ -638,7 +638,8 @@ async function showHere(lat, lon) {
 
 /* ---------------- Site check card ---------------- */
 let card = null, hgt = +(localStorage.getItem('vHgt') || 150);
-const spare = (g) => (g && g.substation_limit_mw != null ? Math.min(+g.substation_limit_mw || 0, +g.local_area_limit_mw || 0, +g.supply_area_limit_mw || 0) : null);
+// Binding capacity is the lowest of all four NTCSA limits, including the substation area limit.
+const spare = (g) => (g && g.substation_limit_mw != null ? Math.min(+g.substation_limit_mw || 0, +g.substation_area_limit_mw || 0, +g.local_area_limit_mw || 0, +g.supply_area_limit_mw || 0) : null);
 const placeText = (r) => r?.place ? [r.place.local_mun, r.place.district, r.place.province].filter(Boolean).join(', ') : '';
 function lastCheck() { try { return JSON.parse(store.getItem('v_last') || 'null'); } catch (e) { return null; } }
 async function hereNow() {
