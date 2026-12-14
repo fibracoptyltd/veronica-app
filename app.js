@@ -1,5 +1,9 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 import { SB_URL, SB_KEY, VERSION } from './config.js';
+const { createClient } = window.supabase;
+const CAP = window.Capacitor;
+const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const PLUG = NATIVE ? CAP.Plugins : {};
+const APP_LINK = 'za.co.eastener.veronica://login';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -81,7 +85,18 @@ async function unlockPin(pin) {
   catch (e) { v.tries = (v.tries || 0) + 1; saveVault(v); return false; }
 }
 /* Fingerprint: a passkey on this device. Its secret (PRF) opens the vault, so the fingerprint really is the key. */
+/* In the Android app the phone's own fingerprint sensor guards the key (Android Keystore, BiometricPrompt). */
+const BIO = 'veronica.eastener';
+async function fpAvailable() {
+  if (NATIVE) { try { const r = await PLUG.NativeBiometric.isAvailable(); return !!r.isAvailable; } catch (e) { return false; } }
+  return !!(window.PublicKeyCredential && navigator.credentials);
+}
 async function enrolFp() {
+  if (NATIVE) {
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', dataKey));
+    await PLUG.NativeBiometric.setCredentials({ username: ME, password: b64(raw), server: BIO, accessControl: 2 });
+    const v = vault(); v.wrapFp = { native: true }; saveVault(v); return;
+  }
   const prfSalt = rnd(32);
   const cred = await navigator.credentials.create({ publicKey: {
     rp: { name: 'Veronica' }, user: { id: rnd(16), name: ME, displayName: 'Wanro' }, challenge: rnd(32),
@@ -106,6 +121,10 @@ async function fpSecret(credId, salt) {
 }
 async function unlockFp() {
   const v = vault(), f = v.wrapFp;
+  if (f.native) {
+    const c = await PLUG.NativeBiometric.getSecureCredentials({ server: BIO, title: 'Veronica', subtitle: 'Identity check', negativeButtonText: 'Use PIN' });
+    return openWithRaw(ub64(c.password));
+  }
   const first = await fpSecret(ub64(f.cred), ub64(f.salt));
   await openWithRaw(await dec(await aesKey(new Uint8Array(first).slice(0, 32)), f.w));
 }
@@ -164,12 +183,30 @@ async function toLogin() {
 $('sendlink').addEventListener('click', async () => {
   const b = $('sendlink'); b.disabled = true;
   if (!sb) makeClient();
-  const { error } = await sb.auth.signInWithOtp({ email: ME, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
+  const { error } = await sb.auth.signInWithOtp({ email: ME, options: { shouldCreateUser: false, emailRedirectTo: NATIVE ? APP_LINK : location.origin + location.pathname } });
   b.disabled = false;
   if (error) { showMail('The link could not be sent.', /rate|seconds|limit/i.test(error.message) ? 'Too many links asked for. Wait a few minutes, then try again.' : error.message); return; }
   play('signin');
   showMail('Link sent to wanro@eastener.co.za', 'Open the email "Your Magic Link" from Supabase Auth on this device and tap "Log In". It works once, within one hour.', false);
 });
+/* Android app: the email's Log In button opens Veronica directly with the sign-in inside the link. */
+async function nativeLink(url) {
+  if (!url || !url.startsWith('za.co.eastener.veronica://')) return;
+  const q = new URLSearchParams((url.split('#')[1] || url.split('?')[1] || ''));
+  $('boot').classList.add('gone'); $('skip').style.display = 'none';
+  const l = $('login'); l.classList.remove('gone'); l.setAttribute('aria-hidden', 'false');
+  if (q.get('error_description') || !q.get('access_token')) { showMail('That sign-in link did not work.', (q.get('error_description') || '') + '. Links work once and expire after one hour. Ask for a new one.'); return; }
+  mem.clear(); dataKey = null;
+  if (!sb) makeClient();
+  const { data, error } = await sb.auth.setSession({ access_token: q.get('access_token'), refresh_token: q.get('refresh_token') });
+  if (error || !data.session) { showMail('That sign-in link did not work.', error ? error.message : 'Ask for a new one.'); return; }
+  if (data.session.user.email !== ME) { await sb.auth.signOut(); showMail('Only Wanro can use Veronica.', ''); return; }
+  showPin('new1', 'Signed in. Choose a 4 digit PIN');
+}
+if (NATIVE && PLUG.App) {
+  PLUG.App.addListener('appUrlOpen', (e) => nativeLink(e.url));
+  PLUG.App.getLaunchUrl().then((r) => r && r.url && nativeLink(r.url)).catch(() => {});
+}
 async function tryFp() {
   const b = $('pad').querySelector('.fp'); if (!b || b.disabled) return;
   b.classList.add('scan'); lockmsg('Touch the fingerprint sensor');
@@ -196,9 +233,8 @@ $('pad').addEventListener('click', async (e) => {
   if (t >= 5) { forget(true); showMail('Five wrong PINs. This device was signed out to keep your data safe.', 'Ask for a new sign-in link.'); return; }
   showPin('unlock', `Wrong PIN. ${5 - t} tries left`); lockmsg(`Wrong PIN. ${5 - t} tries left`, 'bad');
 });
-function offerFp() {
-  const can = window.PublicKeyCredential && navigator.credentials;
-  if (!can) return granted();
+async function offerFp() {
+  if (!(await fpAvailable())) return granted();
   $('lockpin').hidden = true; $('lockmail').hidden = false;
   $('mailmsg').textContent = 'PIN saved. Add your fingerprint too?';
   $('mailnote').innerHTML = '<span style="display:flex;gap:8px;justify-content:center"><button class="btn fill" id="fpyes" type="button">Add fingerprint</button><button class="btn" id="fpno" type="button">Not now</button></span>';
@@ -220,6 +256,7 @@ async function granted() {
 function forget(keepScreen) {
   localStorage.removeItem(VK); mem.clear(); dataKey = null;
   try { caches.delete('v-layers'); } catch (e) {}
+  if (NATIVE) PLUG.NativeBiometric?.deleteCredentials({ server: BIO }).catch(() => {});
   if (!keepScreen) location.reload();
 }
 function lockNow() { mem.clear(); dataKey = null; location.reload(); }
@@ -619,7 +656,7 @@ async function runHealth() {
   row('g', 'App version', VERSION + (navigator.serviceWorker?.controller ? ', works offline' : ''));
   SOURCES.forEach(([a, b]) => row('g', a, b));
   draw(); healthBusy = false;
-  if (!v?.wrapFp && window.PublicKeyCredential) $('hlist').insertAdjacentHTML('afterbegin', '<button type="button" class="btn sm" id="hfp">Add fingerprint</button>');
+  if (!v?.wrapFp && await fpAvailable()) $('hlist').insertAdjacentHTML('afterbegin', '<button type="button" class="btn sm" id="hfp">Add fingerprint</button>');
 }
 $('hrun').addEventListener('click', runHealth);
 $('hlist').addEventListener('click', async (e) => {
@@ -632,7 +669,7 @@ $('hforget').addEventListener('click', async () => { if (!confirm('Sign this dev
 
 /* ---------------- Start ---------------- */
 function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (linkInUrl) makeClient();
 boot();
 if (linkInUrl) setTimeout(toLogin, 300);
