@@ -286,6 +286,7 @@ function mark() {
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
   pager.style.overflowX = n === 'Map' ? 'hidden' : '';
+  if (n === 'Map' && drawingStalled(1500)) rebuildMap('map frozen on return'); else if (n === 'Map' && gestureStuck()) unstick('coming back to the map');
   if (n === 'Health') runHealth();
 }
 pager.addEventListener('scroll', () => {
@@ -395,6 +396,25 @@ function mapLog(t) {
   localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 12)));
 }
 let lastHere = null, mapObserver = null;
+let lastRender = 0, rebuilding = false;
+/* Throws the frozen map away and draws a fresh one on the same spot. */
+function rebuildMap(why) {
+  if (!map || rebuilding) return; rebuilding = true; mapLog(why + ', map rebuilt');
+  let v = null; try { v = { center: map.getCenter(), zoom: map.getZoom() }; } catch (e) {}
+  setTimeout(() => { try { map.remove(); } catch (x) {} map = null; mapReady = null; rebuilding = false; ensureMap(v); }, 200);
+}
+/* The map says it is moving but has drawn nothing for a while: its drawing has stalled. */
+function drawingStalled(ms) { try { return !!(map && map.isMoving() && performance.now() - lastRender > ms); } catch (e) { return false; } }
+function gestureStuck() { try { const h = map && (map.handlers || map._handlers); return !!(h && h.isActive()); } catch (e) { return false; } }
+function unstick(why) {
+  if (!map) return;
+  try {
+    map.stop();
+    ['touchZoomRotate', 'dragPan', 'doubleClickZoom', 'scrollZoom', 'boxZoom', 'keyboard'].forEach((h) => { const x = map[h]; if (x && x.isEnabled()) { x.disable(); x.enable(); } });
+    map.touchZoomRotate.disableRotation();
+  } catch (e) {}
+  mapLog('touch reset: ' + why);
+}
 function ensureMap(view) {
   if (mapReady) return mapReady;
   mapReady = new Promise((resolve) => {
@@ -408,12 +428,16 @@ function ensureMap(view) {
     map.on('moveend', provTag);
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
     // Phones sometimes drop the map's graphics memory. Rebuild the map where it was instead of leaving it frozen.
-    map.getCanvas().addEventListener('webglcontextlost', (ev) => {
-      ev.preventDefault(); mapLog('graphics memory lost, map rebuilt');
-      const v = { center: map.getCenter(), zoom: map.getZoom() };
-      setTimeout(() => { try { map.remove(); } catch (x) {} map = null; mapReady = null; ensureMap(v); }, 300);
-    });
-    if (!mapObserver) { mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox')); }
+    map.getCanvas().addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); rebuildMap('graphics memory lost'); });
+    map.on('render', () => { lastRender = performance.now(); });
+    if (!mapObserver) {
+      mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox'));
+      // Android sometimes swallows the "finger lifted" signal. The map then thinks a pinch never ended and ignores
+      // every new touch. When a new touch starts while the map still believes an old gesture is running, clear it.
+      const box = $('mapbox');
+      box.addEventListener('touchstart', (e) => { if (drawingStalled(1500)) return rebuildMap('map drawing stalled'); if (e.touches.length === 1 && gestureStuck()) unstick('a pinch that never ended'); }, { capture: true, passive: true });
+      box.addEventListener('touchend', (e) => { if (!e.touches.length) setTimeout(() => { if (drawingStalled(1200)) rebuildMap('map drawing stalled'); else if (gestureStuck()) unstick('fingers lifted but the map missed it'); }, 1500); }, { passive: true });
+    }
   });
   return mapReady;
 }
