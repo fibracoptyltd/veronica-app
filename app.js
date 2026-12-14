@@ -1,4 +1,4 @@
-import { SB_URL, SB_KEY, VERSION } from './config.js';
+﻿import { SB_URL, SB_KEY, VERSION } from './config.js';
 const { createClient } = window.supabase;
 const CAP = window.Capacitor;
 const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
@@ -375,7 +375,7 @@ async function resourceAt(lat, lon) {
 
 /* ---------------- Map ---------------- */
 let map = null, mapReady = null, provs = null, reeaById = new Map();
-const LAY = [['tx', 'NTCSA', '#4fb4d1'], ['dx', 'Eskom Dx', '#ffb547'], ['gcca', 'Grid capacity', '#3ddc84'], ['env', 'DFFE applications', '#b48cff'], ['prot', 'Protected areas', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
+const LAY = [['tx', 'Transmission (NTCSA)', '#4fb4d1'], ['dx', 'Distribution (Eskom)', '#ffb547'], ['gcca', 'Grid capacity', '#3ddc84'], ['env', 'DFFE applications', '#b48cff'], ['prot', 'Protected areas', '#7bd389'], ['redz', 'REDZ', '#ff9adf']];
 const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":0,"env":1,"prot":0,"redz":0}');
 const GROUPS = { tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
@@ -386,16 +386,32 @@ $('layers').addEventListener('click', (e) => {
   on[b.dataset.l] = on[b.dataset.l] ? 0 : 1; localStorage.setItem('vLayers', JSON.stringify(on)); drawLayerBtns(); applyVis();
 });
 function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entries(GROUPS).forEach(([k, ids]) => ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on[k] ? 'visible' : 'none'))); }
-function ensureMap() {
+/* Problems with the map are written to a small log that the Health page shows. */
+function mapLog(t) {
+  const l = JSON.parse(localStorage.getItem('vMapLog') || '[]');
+  l.unshift(new Date().toLocaleTimeString('en-ZA', { ...TZ, hour: '2-digit', minute: '2-digit' }) + ' ' + String(t).slice(0, 140));
+  localStorage.setItem('vMapLog', JSON.stringify(l.slice(0, 12)));
+}
+let lastHere = null, mapObserver = null;
+function ensureMap(view) {
   if (mapReady) return mapReady;
   mapReady = new Promise((resolve) => {
-    map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/dark', center: [24.6, -29.2], zoom: 4.3, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
+    map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/dark', center: view?.center || [24.6, -29.2], zoom: view?.zoom ?? 4.3,
+      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 200 });
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('load', async () => { await addData(); resolve(map); });
+    map.on('load', async () => { try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
     map.on('click', onMapClick);
     map.on('moveend', provTag);
-    new ResizeObserver(() => map && map.resize()).observe($('mapbox'));
+    map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
+    // Phones sometimes drop the map's graphics memory. Rebuild the map where it was instead of leaving it frozen.
+    map.getCanvas().addEventListener('webglcontextlost', (ev) => {
+      ev.preventDefault(); mapLog('graphics memory lost, map rebuilt');
+      const v = { center: map.getCenter(), zoom: map.getZoom() };
+      setTimeout(() => { try { map.remove(); } catch (x) {} map = null; mapReady = null; ensureMap(v); }, 300);
+    });
+    if (!mapObserver) { mapObserver = new ResizeObserver(() => map && map.resize()); mapObserver.observe($('mapbox')); }
   });
   return mapReady;
 }
@@ -438,6 +454,7 @@ async function addData() {
     map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
   });
   $('maploading').hidden = true;
+  if (lastHere) map.getSource('here').setData({ type: 'FeatureCollection', features: [circle(lastHere[0], lastHere[1], 10), { type: 'Feature', geometry: { type: 'Point', coordinates: [lastHere[1], lastHere[0]] }, properties: {} }] });
   provTag();
 }
 function inRing(pt, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c; } return c; }
@@ -493,6 +510,7 @@ function circle(lat, lon, km) {
   return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [pts] }, properties: {} };
 }
 async function showHere(lat, lon) {
+  lastHere = [lat, lon];
   await ensureMap();
   map.getSource('here').setData({ type: 'FeatureCollection', features: [circle(lat, lon, 10), { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: {} }] });
   map.resize();
@@ -556,7 +574,7 @@ function renderCard() {
     <div class="sh-row"><span>Wind, 10 km circle</span><span class="hg">${[100, 150, 200].map((v) => `<button type="button" data-h="${v}" aria-pressed="${v === hgt}">${v} m</button>`).join('')}</span></div>
     <div class="sh-big">${w ? `<b>${n1(w.avg)}</b> m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} <i>Global Wind Atlas 4, ${esc(c.res)}</i>` : c.loading ? loading : '<span class="note">No wind figure here (outside South Africa or no data)</span>'}</div>
     <div class="sh-row"><span>Solar</span></div>
-    <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
+    <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/mÂ² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}Â° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
     <div class="sh-row"><span>Grid</span></div>
     <div class="sh-big">${r ? `
       <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>
@@ -653,6 +671,8 @@ async function runHealth() {
     const tiles = keys.filter((k) => k.url.includes('/tiles/')).length;
     row(keys.length ? 'g' : 'a', 'Data on this device', `${keys.length - tiles} map layers and ${tiles} wind and solar tiles stored`);
   } catch (e) { row('a', 'Data on this device', 'Storage not available'); }
+  const ml = JSON.parse(localStorage.getItem('vMapLog') || '[]');
+  row(ml.length ? 'a' : 'g', 'Map problems', ml.length ? ml.join('. ') : 'None recorded');
   row('g', 'App version', VERSION + (navigator.serviceWorker?.controller ? ', works offline' : ''));
   SOURCES.forEach(([a, b]) => row('g', a, b));
   draw(); healthBusy = false;
@@ -668,7 +688,21 @@ $('hreload').addEventListener('click', async () => { await caches.delete('v-laye
 $('hforget').addEventListener('click', async () => { if (!confirm('Sign this device out? You will need a new email link.')) return; try { await sb.auth.signOut(); } catch (e) {} forget(); });
 
 /* ---------------- Start ---------------- */
-function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); }
+function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); checkUpdate(); }
+/* While a finger is on the map, the page swipe stays still so pinch and pan go to the map only. */
+$('mapbox').addEventListener('touchstart', () => { pager.style.overflowX = 'hidden'; }, { passive: true });
+const freePager = () => { pager.style.overflowX = ''; };
+$('mapbox').addEventListener('touchend', (e) => { if (!e.touches.length) freePager(); }, { passive: true });
+$('mapbox').addEventListener('touchcancel', freePager, { passive: true });
+/* Tells you when a newer install file is on the download page. */
+async function checkUpdate() {
+  if (!NATIVE || !navigator.onLine) return;
+  try {
+    const t = (await (await fetch('https://fibracoptyltd.github.io/veronica-app/download/version.txt', { cache: 'no-store' })).text()).trim().split(' ')[0];
+    const n = (v) => v.split('.').map(Number).reduce((a, x) => a * 1000 + x, 0);
+    if (t && n(t) > n(VERSION)) $('reply').insertAdjacentHTML('afterend', `<a class="upd" href="https://fibracoptyltd.github.io/veronica-app/download/" target="_blank" rel="noopener">Update available: version ${esc(t)}. Tap to download</a>`);
+  } catch (e) {}
+}
 if (!NATIVE && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (linkInUrl) makeClient();
 boot();
