@@ -228,3 +228,6 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .edge::after{content:"";position:absolute;top:50%;width:3px;height:44px;margin-top:-22px;border-radius:2px;background:var(--glow);opacity:.55;box-shadow:0 0 8px var(--glow)}
 .edge.left::after{left:3px}.edge.right::after{right:3px}
 .edge.right{top:84px}
+
+/* No arrows: pages change by swiping (on the map from the edge strips) or by tapping a dot. */
+.nav .arr{display:none}
