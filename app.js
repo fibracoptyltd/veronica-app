@@ -303,6 +303,7 @@ function goTo(i, instant) {
 function mark() {
   $('nav').querySelectorAll('.pg').forEach((b, i) => b.setAttribute('aria-current', i === cur));
   const n = pages[cur].dataset.name;
+  $('pgname').textContent = `${pages[cur].dataset.title || n}  ·  ${cur + 1} of ${pages.length}`;
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
   pager.style.overflowX = ['Map', 'Resource', 'Suggestions'].includes(n) ? 'hidden' : '';

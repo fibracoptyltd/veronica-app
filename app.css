@@ -388,3 +388,8 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 #pRes .hubs{right:auto;left:8px}
 #pRes .rbar,#pSug .rbar{bottom:48px}
 .legend{z-index:6}
+
+/* 2.1.0 page name under the title, so every page says what it is */
+.brandbox{display:flex;flex-direction:column;line-height:1;min-width:0}
+.pgname{margin-top:3px;font-family:Rajdhani,sans-serif;font-size:16px;font-weight:700;letter-spacing:.08em;color:#7fe7f2;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-height:520px){.pgname{font-size:13px;margin-top:1px}}
