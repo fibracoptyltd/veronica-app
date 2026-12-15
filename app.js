@@ -408,7 +408,8 @@ const on = JSON.parse(localStorage.getItem('vLayers') || '{"tx":1,"dx":1,"gcca":
 if (on.mine === undefined) on.mine = 1;
 const GROUPS = { mine: ['mine-fill', 'mine-line', 'mine-pt', 'mine-lab'], tx: ['tx-lines', 'tx-subs', 'tx-lab', 'tx-linelab'], dx: ['dx-lines', 'dx-subs', 'dx-lab', 'dx-linelab'], gcca: ['gcca-fill', 'gcca-line', 'gcca-lab'], env: ['reea-fill', 'reea-pts'], prot: ['prot-fill', 'prot-line'], redz: ['redz-fill', 'redz-line', 'redz-lab'] };
 const TECH = { 'Solar PV': '#ffd84d', Wind: '#b48cff', 'Wind and Solar PV': '#ff9adf', CSP: '#ff7a59', 'CSP and PV': '#ff7a59' };
-function drawLayerBtns() { $('layers').innerHTML = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); drawLegend(); }
+/* All three maps share one button row, one Key and one set of grid layers, so they look and work the same. */
+function drawLayerBtns() { const h = LAY.map(([k, t, c]) => `<button type="button" class="lay" data-l="${k}" style="--c:${c}" aria-pressed="${!!on[k]}">${t}</button>`).join(''); document.querySelectorAll('.gridlay').forEach((el) => (el.innerHTML = h)); drawLegend(); }
 /* The colour key explains only the layers that are switched on. */
 const sw = (c, kind = 'dot') => `<i class="sw ${kind}" style="--c:${c}"></i>`;
 const KEY = {
@@ -422,15 +423,16 @@ const KEY = {
 };
 function drawLegend() {
   const ks = LAY.map(([k]) => k).filter((k) => on[k]);
-  $('legend').innerHTML = ks.length ? ks.map((k) => `<b>${KEY[k][0]}</b>` + KEY[k][1].map(([i, t]) => `<div>${i}${t}</div>`).join('')).join('') : '<div>Switch on a layer to see its colours.</div>';
+  const h = ks.length ? ks.map((k) => `<b>${KEY[k][0]}</b>` + KEY[k][1].map(([i, t]) => `<div>${i}${t}</div>`).join('')).join('') : '<div>Switch on a layer to see its colours.</div>';
+  document.querySelectorAll('.legend').forEach((el) => (el.innerHTML = h));
 }
-$('keybtn').addEventListener('click', () => { const l = $('legend'); l.hidden = !l.hidden; $('keybtn').setAttribute('aria-expanded', String(!l.hidden)); });
+document.querySelectorAll('.keybtn').forEach((k) => k.addEventListener('click', () => { const l = k.parentElement.querySelector('.legend'); l.hidden = !l.hidden; k.setAttribute('aria-expanded', String(!l.hidden)); }));
 drawLayerBtns();
-$('layers').addEventListener('click', (e) => {
+document.querySelectorAll('.gridlay').forEach((g) => g.addEventListener('click', (e) => {
   const b = e.target.closest('[data-l]'); if (!b) return;
   on[b.dataset.l] = on[b.dataset.l] ? 0 : 1; localStorage.setItem('vLayers', JSON.stringify(on)); drawLayerBtns(); applyVis();
-});
-function applyVis() { if (!map || !map.getLayer('tx-lines')) return; Object.entries(GROUPS).forEach(([k, ids]) => ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on[k] ? 'visible' : 'none'))); }
+}));
+function applyVis() { [map, typeof rmap !== 'undefined' ? rmap : null, typeof smap !== 'undefined' ? smap : null].forEach((m) => { if (!m || !m.getLayer('tx-lines')) return; Object.entries(GROUPS).forEach(([k, ids]) => ids.forEach((id) => m.getLayer(id) && m.setLayoutProperty(id, 'visibility', on[k] ? 'visible' : 'none'))); }); }
 /* Problems with the map are written to a small log that the Health page shows. */
 function mapLog(t) {
   const l = JSON.parse(localStorage.getItem('vMapLog') || '[]');
@@ -509,7 +511,7 @@ function ensureMap(view) {
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', async () => { readableNames(map); try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
-    map.on('click', onMapClick);
+    map.on('click', (e) => onMapClick(e));
     map.on('moveend', provTag);
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
     // Phones sometimes drop the map's graphics memory. Rebuild the map where it was instead of leaving it frozen.
@@ -526,15 +528,16 @@ function ensureMap(view) {
   });
   return mapReady;
 }
-async function addData() {
-  $('maploading').hidden = false;
+async function addData(m = map) {
+  const main = m === map;
+  if (main) $('maploading').hidden = false;
   const names = ['projects', 'provinces', 'gcca_zones', 'redz', 'protected_areas', 'reea_areas', 'reea_points', 'grid_lines', 'grid_subs'];
   const got = {};
   await Promise.all(names.map(async (n) => { try { got[n] = await getFile(n + '.geojson'); } catch (e) { got[n] = { type: 'FeatureCollection', features: [] }; note('Could not load ' + n + '. ' + (navigator.onLine ? '' : 'No signal.')); } }));
-  provs = got.provinces;
-  got.reea_points.features.forEach((f) => reeaById.set(f.properties.id, f));
-  Object.entries(got).forEach(([n, d]) => map.addSource(n, { type: 'geojson', data: d }));
-  const tl = (id, type, source, paint, extra = {}) => map.addLayer({ id, type, source, paint, ...extra });
+  if (main || !provs) provs = got.provinces;
+  if (main || !reeaById.size) got.reea_points.features.forEach((f) => reeaById.set(f.properties.id, f));
+  Object.entries(got).forEach(([n, d]) => m.addSource(n, { type: 'geojson', data: d }));
+  const tl = (id, type, source, paint, extra = {}) => m.addLayer({ id, type, source, paint, ...extra });
   const zoomW = (a, b) => ['interpolate', ['linear'], ['zoom'], 4, a, 10, b];
   tl('prov-line', 'line', 'provinces', { 'line-color': '#3a7690', 'line-width': 1, 'line-dasharray': [3, 2] });
   tl('gcca-fill', 'fill', 'gcca_zones', { 'fill-color': ['case', ['==', ['get', 'spare_mw'], null], '#5a6b75', ['<=', ['get', 'spare_mw'], 0], '#ff5a4e', ['<', ['get', 'spare_mw'], 100], '#ffb547', '#3ddc84'], 'fill-opacity': 0.16 });
@@ -566,18 +569,18 @@ async function addData() {
   tl('mine-line', 'line', 'projects', { 'line-color': '#ffffff', 'line-width': zoomW(1.2, 2.5), 'line-opacity': 0.9 }, { filter: ['!=', ['geometry-type'], 'Point'] });
   tl('mine-pt', 'circle', 'projects', { 'circle-radius': zoomW(2.5, 5), 'circle-color': '#ffffff', 'circle-stroke-color': '#04070c', 'circle-stroke-width': 1 }, { filter: ['==', ['geometry-type'], 'Point'], minzoom: 7 });
   tl('mine-lab', 'symbol', 'projects', { ...txt, 'text-color': '#ffffff' }, { filter: poly, minzoom: 6, layout: { 'text-field': ['step', ['zoom'], ['get', 'project'], 11, ['get', 'part']], 'text-font': font, 'text-size': zs(13), 'text-optional': true } });
-  map.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  m.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   tl('here-fill', 'fill', 'here', { 'fill-color': '#29d6f0', 'fill-opacity': 0.08 }, { filter: ['==', ['geometry-type'], 'Polygon'] });
   tl('here-line', 'line', 'here', { 'line-color': '#7ff3ff', 'line-width': 1.5, 'line-dasharray': [3, 2] }, { filter: ['==', ['geometry-type'], 'Polygon'] });
   tl('here-pt', 'circle', 'here', { 'circle-radius': 6, 'circle-color': '#7ff3ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 }, { filter: ['==', ['geometry-type'], 'Point'] });
   applyVis();
   // Pointer cursor on a PC only. On the phone these hover checks ran a feature search on every touch, which can crash the map engine.
   if (!NATIVE) ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'gcca-fill', 'prot-fill', 'redz-fill'].forEach((id) => {
-    map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer')); map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
+    m.on('mouseenter', id, () => (m.getCanvas().style.cursor = 'pointer')); m.on('mouseleave', id, () => (m.getCanvas().style.cursor = ''));
   });
-  $('maploading').hidden = true;
-  if (lastHere) map.getSource('here').setData({ type: 'FeatureCollection', features: [circle(lastHere[0], lastHere[1], 10), { type: 'Feature', geometry: { type: 'Point', coordinates: [lastHere[1], lastHere[0]] }, properties: {} }] });
-  provTag();
+  if (main) $('maploading').hidden = true;
+  if (lastHere) m.getSource('here').setData({ type: 'FeatureCollection', features: [circle(lastHere[0], lastHere[1], 10), { type: 'Feature', geometry: { type: 'Point', coordinates: [lastHere[1], lastHere[0]] }, properties: {} }] });
+  if (main) provTag();
 }
 function inRing(pt, ring) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) c = !c; } return c; }
 function provinceAt(lon, lat) {
@@ -589,33 +592,34 @@ function provinceAt(lon, lat) {
 }
 function provTag() { try { if (!map) return; const c = map.getCenter(); $('provtag').textContent = map.getZoom() > 5 ? provinceAt(c.lng, c.lat) : ''; } catch (e) {} }
 const pop = $('pop');
-function showPop(title, html, actions) {
-  pop.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(title)}</b><div style="white-space:pre-line">${html}</div>${actions || ''}`;
-  pop.style.display = 'block';
+function showPop(title, html, actions, el = pop) {
+  el.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(title)}</b><div style="white-space:pre-line">${html}</div>${actions || ''}`;
+  el.style.display = 'block';
 }
 pop.addEventListener('click', (e) => {
   if (e.target.closest('.x')) pop.style.display = 'none';
   const ck = e.target.closest('[data-check]'); if (ck) { pop.style.display = 'none'; const [la, lo] = ck.dataset.check.split(',').map(Number); check(la, lo, 'Checked spot'); }
 });
 const checkBtn = (lat, lon) => `<button type="button" class="btn sm npfs" data-check="${lat},${lon}" title="New project feasibility study, map point">NPFS-MP<small class="sub">Feasibility study of this map point</small></button>`;
-function onMapClick(e) {
-  const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+function onMapClick(e, m = map, el = pop, fallback = true) {
+  const ids = ['reea-pts', 'tx-subs', 'dx-subs', 'tx-lines', 'dx-lines', 'reea-fill', 'redz-fill', 'prot-fill', 'gcca-fill'].filter((id) => m.getLayer(id) && m.getLayoutProperty(id, 'visibility') !== 'none');
   const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
   let fs = [];
-  try { fs = map.queryRenderedFeatures(box, { layers: ids }); } catch (err) { mapLog('tap search failed: ' + err.message); }
+  try { fs = m.queryRenderedFeatures(box, { layers: ids }); } catch (err) { mapLog('tap search failed: ' + err.message); }
   const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5);
   const byL = (l) => fs.find((f) => f.layer.id === l);
   let f;
   if ((f = byL('reea-pts') || byL('reea-fill'))) {
     const p = reeaById.get(f.properties.id)?.properties || f.properties;
-    return showPop(shortTitle(p.title || 'DFFE application'), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status || '')}\n${esc(p.local_mun || '')}${p.province ? ', ' + esc(p.province) : ''}\nDFFE reference ${esc(p.dffe_ref || '')}\n<span class="src">DFFE REEA 2025 Q3</span>`, checkBtn(lat, lon));
+    return showPop(shortTitle(p.title || 'DFFE application'), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status || '')}\n${esc(p.local_mun || '')}${p.province ? ', ' + esc(p.province) : ''}\nDFFE reference ${esc(p.dffe_ref || '')}\n<span class="src">DFFE REEA 2025 Q3</span>`, checkBtn(lat, lon), el);
   }
-  if ((f = byL('tx-subs') || byL('dx-subs'))) { const p = f.properties; return showPop(p.name || 'Substation', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}\n${esc(p.kind || '')}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon)); }
-  if ((f = byL('tx-lines') || byL('dx-lines'))) { const p = f.properties; return showPop(p.name || 'Line', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon)); }
-  if ((f = byL('redz-fill'))) return showPop('REDZ: ' + f.properties.name, `Renewable Energy Development Zone, phase ${f.properties.phase}`, checkBtn(lat, lon));
-  if ((f = byL('prot-fill'))) return showPop(f.properties.name || 'Protected area', esc(f.properties.site_type || ''), checkBtn(lat, lon));
-  if ((f = byL('gcca-fill'))) { const p = f.properties; return showPop('GCCA zone: ' + p.substation, gccaText(p), checkBtn(lat, lon)); }
-  showPop(`${lat.toFixed(5)}, ${lon.toFixed(5)}`, esc(provinceAt(lon, lat) || ''), checkBtn(lat, lon));
+  if ((f = byL('tx-subs') || byL('dx-subs'))) { const p = f.properties; return showPop(p.name || 'Substation', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}\n${esc(p.kind || '')}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
+  if ((f = byL('tx-lines') || byL('dx-lines'))) { const p = f.properties; return showPop(p.name || 'Line', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
+  if ((f = byL('redz-fill'))) return showPop('REDZ: ' + f.properties.name, `Renewable Energy Development Zone, phase ${f.properties.phase}`, checkBtn(lat, lon), el);
+  if ((f = byL('prot-fill'))) return showPop(f.properties.name || 'Protected area', esc(f.properties.site_type || ''), checkBtn(lat, lon), el);
+  if ((f = byL('gcca-fill'))) { const p = f.properties; return showPop('GCCA zone: ' + p.substation, gccaText(p), checkBtn(lat, lon), el); }
+  if (fallback) showPop(`${lat.toFixed(5)}, ${lon.toFixed(5)}`, esc(provinceAt(lon, lat) || ''), checkBtn(lat, lon), el);
+  return false;
 }
 function gccaText(p) {
   if (p.spare_mw == null || p.spare_mw === 'null') return 'No capacity row in the GCCA 2025 table for this zone.';
@@ -659,7 +663,7 @@ async function hereNow() {
     () => { play('nogps'); $('vsay').textContent = "I can't get your location. Check that location is on for Veronica."; },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
 }
-$('herebtn').addEventListener('click', hereNow);
+document.querySelectorAll('.here.npfs').forEach((b) => b.addEventListener('click', hereNow));
 $('qaHere').addEventListener('click', hereNow);
 async function check(lat, lon, title, acc) {
   goTo(pageIdx('Map'));
@@ -937,6 +941,7 @@ function ensureRes() {
     rmap = new maplibregl.Map({ container: 'rmap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 }, attributionControl: { compact: true },
       dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
     rmap.touchZoomRotate.disableRotation();
+    rmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     rmap.on('error', (e) => mapLog('resource map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => rmap && rmap.resize()).observe($('rbox'));
     rmap.on('load', async () => {
@@ -948,9 +953,11 @@ function ensureRes() {
         rmap.addLayer({ id: 'res', type: 'raster', source: 'res', paint: { 'raster-opacity': 0.72, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, firstLabel);
         readableNames(rmap);
       } catch (e) { mapLog('resource map: ' + e.message); note('Could not load the wind and solar grid.'); }
+      try { await addData(rmap); } catch (e) { mapLog('resource map layers: ' + e.message); }
       resolve(rmap);
     });
     rmap.on('click', async (e) => {
+      if (onMapClick(e, rmap, $('rpop'), false) !== false) return;
       const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5), p = $('rpop');
       const r = await resourceAt(lat, lon).catch(() => null);
       const t = !r ? 'No wind or solar figure here.' : rSet.k === 'solar' ? `Solar: <b>${n0(r.solar.PVOUT)}</b> kWh per kWp a year\nSunshine ${n0(r.solar.GHI)} kWh/m² a year, best tilt ${r.solar.OPTA}°` : `Wind at ${rSet.h} m: <b>${r.wind[rSet.h].avg.toFixed(1)}</b> m/s average\nBest ${r.wind[rSet.h].best.toFixed(1)}, weakest ${r.wind[rSet.h].weakest.toFixed(1)}`;
@@ -984,6 +991,7 @@ function ensureSug() {
     smap = new maplibregl.Map({ container: 'smap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 },
       attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
     smap.touchZoomRotate.disableRotation();
+    smap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     smap.on('error', (e) => mapLog('suggestions map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => smap && smap.resize()).observe($('sbox'));
     smap.on('load', async () => {
@@ -992,6 +1000,7 @@ function ensureSug() {
       try {
         const d = await getFile('suggestions.geojson', 'json', 1);
         $('sleg').innerHTML = `<b>Veronica's top 20 of each</b><span>${Object.keys(SUGC).map((k) => `<em><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${SUGC[k]};border:1px solid #000;margin-right:3px"></i>${k === 'bess' ? 'Battery' : k[0].toUpperCase() + k.slice(1)}</em>`).join('')}</span><small>Spare grid within 100 km, 10 km clear of parks. Scored ${esc(d.made || '')}.</small>`;
+        try { await addData(smap); } catch (e) { mapLog('suggestions map layers: ' + e.message); }
         smap.addSource('sug', { type: 'geojson', data: d });
         // Open zoomed in on the area the dots cover, so they spread out and the town names show
         const xs = d.features.map((f) => f.geometry.coordinates[0]), ys = d.features.map((f) => f.geometry.coordinates[1]);
@@ -1004,7 +1013,7 @@ function ensureSug() {
     });
     smap.on('click', (e) => {
       let f = null; try { f = smap.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers: ['sug-pt'] })[0]; } catch (x) {}
-      const p = $('spop'); if (!f) { p.style.display = 'none'; return; }
+      const p = $('spop'); if (!f) { if (onMapClick(e, smap, p, false) === false) p.style.display = 'none'; return; }
       const q = f.properties, [lo, la] = f.geometry.coordinates.map((v) => +v.toFixed(5));
       p.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(q.title)}</b><div style="white-space:pre-line">${SUGN[q.kind]}, score ${q.score} out of 100\n${esc(q.why)}\n${la}, ${lo}\n<span class="src">A desktop pointer, not a study. Run NPFS-MP to check land, grid and environment.</span></div>${checkBtn(la, lo)}`;
       p.style.display = 'block';

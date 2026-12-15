@@ -381,3 +381,10 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 #pHome>.hud{z-index:auto}
 #pHome>.chat,#pHome>.kpis,#pHome>.ticker,#pHome>.say{z-index:3}
 #pHome .hud .hl{z-index:4}
+
+/* 2.0.9 all three maps the same: grid button row on top, the page's own Solar/Wind/Battery row under it */
+.kindrow{display:flex;flex-wrap:nowrap;gap:6px;margin-top:6px}
+.kindrow .lay{flex:1 1 0;min-height:36px;font-size:13px;font-weight:700;flex-direction:row;gap:8px}
+#pRes .hubs{right:auto;left:8px}
+#pRes .rbar,#pSug .rbar{bottom:48px}
+.legend{z-index:6}

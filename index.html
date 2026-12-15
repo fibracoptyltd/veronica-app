@@ -118,7 +118,7 @@
 
   <section class="page wide" id="pMap" data-name="Map">
     <div class="card mapcard">
-      <div class="maphead"><button class="chip here npfs" id="herebtn" type="button" title="New project feasibility study, current location">&#9678; NPFS&#8209;CL</button><div class="layers" id="layers"></div></div>
+      <div class="maphead"><button class="chip here npfs" type="button" title="New project feasibility study, current location">&#9678; NPFS&#8209;CL</button><div class="layers gridlay" id="layers"></div></div>
       <div class="vsay" id="vsay"></div>
       <div class="mapbox" id="mapbox">
         <div id="map"></div>
@@ -127,7 +127,7 @@
         <div class="pop" id="pop"></div>
         <div class="maploading" id="maploading" hidden>Loading map layers</div>
         <div class="edge left" data-dir="-1" aria-hidden="true"></div><div class="edge right" data-dir="1" aria-hidden="true"></div>
-        <button class="keybtn" id="keybtn" type="button" aria-expanded="false">Key</button>
+        <button class="keybtn" type="button" aria-expanded="false">Key</button>
         <div class="legend" id="legend" hidden></div>
       </div>
     </div>
@@ -135,12 +135,15 @@
 
   <section class="page wide" id="pRes" data-name="Resource">
     <div class="card mapcard">
-      <div class="maphead"><div class="layers" id="rkind"><button type="button" class="lay rk" data-k="solar" style="--c:#ffd84d" aria-pressed="false">Solar</button><button type="button" class="lay rk" data-k="wind" style="--c:#b48cff" aria-pressed="false">Wind</button></div></div>
+      <div class="maphead"><button class="chip here npfs" type="button" title="New project feasibility study, current location">&#9678; NPFS&#8209;CL</button><div class="layers gridlay"></div></div>
+      <div class="kindrow layers" id="rkind"><button type="button" class="lay rk" data-k="solar" style="--c:#ffd84d" aria-pressed="false">Solar</button><button type="button" class="lay rk" data-k="wind" style="--c:#b48cff" aria-pressed="false">Wind</button></div>
       <div class="mapbox" id="rbox">
         <div id="rmap" style="position:absolute;inset:0"></div>
         <div class="hubs" id="hubs" hidden><button type="button" data-h="100">100 m</button><button type="button" data-h="150">150 m</button><button type="button" data-h="200">200 m</button></div>
         <div class="rbar" id="rbar"></div>
         <div class="pop" id="rpop"></div>
+        <button class="keybtn" type="button" aria-expanded="false">Key</button>
+        <div class="legend" hidden></div>
         <div class="edge left" data-dir="-1" aria-hidden="true"></div><div class="edge right" data-dir="1" aria-hidden="true"></div>
       </div>
     </div>
@@ -148,11 +151,14 @@
 
   <section class="page wide" id="pSug" data-name="Suggestions">
     <div class="card mapcard">
-      <div class="maphead"><div class="layers" id="skind"><button type="button" class="lay sk" data-k="solar" style="--c:#ffd84d" aria-pressed="true">Solar</button><button type="button" class="lay sk" data-k="wind" style="--c:#b48cff" aria-pressed="true">Wind</button><button type="button" class="lay sk" data-k="bess" style="--c:#3ddc84" aria-pressed="true">Battery</button></div></div>
+      <div class="maphead"><button class="chip here npfs" type="button" title="New project feasibility study, current location">&#9678; NPFS&#8209;CL</button><div class="layers gridlay"></div></div>
+      <div class="kindrow layers" id="skind"><button type="button" class="lay sk" data-k="solar" style="--c:#ffd84d" aria-pressed="true">Solar</button><button type="button" class="lay sk" data-k="wind" style="--c:#b48cff" aria-pressed="true">Wind</button><button type="button" class="lay sk" data-k="bess" style="--c:#3ddc84" aria-pressed="true">Battery</button></div>
       <div class="mapbox" id="sbox">
         <div id="smap" style="position:absolute;inset:0"></div>
         <div class="rbar" id="sleg"></div>
         <div class="pop" id="spop"></div>
+        <button class="keybtn" type="button" aria-expanded="false">Key</button>
+        <div class="legend" hidden></div>
         <div class="edge left" data-dir="-1" aria-hidden="true"></div><div class="edge right" data-dir="1" aria-hidden="true"></div>
       </div>
     </div>
