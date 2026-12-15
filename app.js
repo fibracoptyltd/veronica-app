@@ -933,6 +933,15 @@ function ensureRes() {
         const firstLabel = rmap.getStyle().layers.find((l) => l.type === 'symbol')?.id;
         rmap.addSource('res', { type: 'image', url: resImage(), coordinates: resCorners() });
         rmap.addLayer({ id: 'res', type: 'raster', source: 'res', paint: { 'raster-opacity': 0.72, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, firstLabel);
+        // Names must read on bright wind and solar colours: white text, crisp black outline, bigger towns
+        for (const l of rmap.getStyle().layers) {
+          if (l.type !== 'symbol') continue;
+          try {
+            rmap.setPaintProperty(l.id, 'text-color', '#ffffff'); rmap.setPaintProperty(l.id, 'text-halo-color', '#000000');
+            rmap.setPaintProperty(l.id, 'text-halo-width', 2.2); rmap.setPaintProperty(l.id, 'text-halo-blur', 0);
+            if (l['source-layer'] === 'place') rmap.setLayoutProperty(l.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 4, 12, 7, 14, 10, 16, 13, 18]);
+          } catch (_) {}
+        }
       } catch (e) { mapLog('resource map: ' + e.message); note('Could not load the wind and solar grid.'); }
       resolve(rmap);
     });
