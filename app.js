@@ -40,7 +40,7 @@ function playList(list, from = 0) {
 }
 function next() {
   if (qi >= queue.length) { curAudio = null; talking(false); return; }
-  const a = new Audio('audio/' + queue[qi] + '.mp3');
+  const k = queue[qi], a = new Audio(k.startsWith('blob:') ? k : 'audio/' + k + '.mp3');
   curAudio = a; talking(true);
   a.onended = () => { if (curAudio !== a) return; qi++; next(); };
   a.onerror = () => { if (curAudio !== a) return; qi++; next(); };
@@ -286,11 +286,20 @@ async function offerFp() {
     catch (e) { $('mailmsg').textContent = e.message === 'noprf' ? 'This browser cannot use the fingerprint as a key. Your PIN works.' : 'Fingerprint not added. Your PIN works.'; setTimeout(granted, 2600); }
   };
 }
+/* Weak signal must never stop her or wipe the sign-in. Every network wait has a time limit,
+   and when the network fails she carries on with what is stored on this phone. */
+const withTO = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
 async function granted() {
   lockmsg('Access granted.', 'ok');
   if (!sb) makeClient();
-  const { data } = await sb.auth.getSession();
-  if (!data.session) { forget(true); showMail('Your sign-in has expired.', 'Ask for a new sign-in link.'); return; }
+  let ses = null, netErr = !navigator.onLine;
+  try {
+    const { data, error } = await withTO(sb.auth.getSession(), 6000);
+    ses = data && data.session;
+    if (error && (error.name === 'AuthRetryableFetchError' || /fetch|network|timeout|load failed/i.test(error.message || ''))) netErr = true;
+  } catch (e) { netErr = true; }
+  if (!ses && !netErr) { forget(true); showMail('Your sign-in has expired.', 'Ask for a new sign-in link.'); return; }
+  if (!ses) setTimeout(() => note("Weak signal. I'm working from what's stored on this phone.", 6000), 1200);
   setTimeout(() => { $('login').classList.add('gone'); $('login').setAttribute('aria-hidden', 'true'); goTo(0, true); unlocked = true; setTimeout(loadProjects, 1500); if (widgetGo) { startApp(); runGo(); } else { greet(); startApp(); } }, 700);
 }
 function forget(keepScreen) {
@@ -367,6 +376,19 @@ $('brief').addEventListener('click', () => play(BRIEF[pages[cur].dataset.name]))
 
 /* ---------------- Home ---------------- */
 const sastHour = () => +new Date().toLocaleString('en-ZA', { ...TZ, hour: '2-digit', hour12: false });
+/* Her spoken update after the greeting: built every night on the office PC from her real duty log
+   and data, recorded in her own voice, kept in private storage (report/). */
+let REPORT = null;
+async function loadReport() {
+  if (REPORT) return REPORT;
+  try {
+    const r = await getFile('report/report.json', 'json', 0.1);
+    const urls = [];
+    for (const f of r.files) urls.push(URL.createObjectURL(new Blob([await getFile(f, 'buf', 30)], { type: 'audio/mpeg' })));
+    REPORT = { text: r.text, urls };
+  } catch (e) { REPORT = null; }
+  return REPORT;
+}
 function greet(fromCore) {
   const h = sastHour(), key = h < 12 ? 'gm' : h < 18 ? 'ga' : 'ge';
   const day = new Date().toLocaleDateString('en-ZA', TZ);
@@ -374,7 +396,13 @@ function greet(fromCore) {
   if (!first && !fromCore) return;
   localStorage.setItem('vGreet', day);
   $('say').textContent = { gm: 'Good morning', ga: 'Good afternoon', ge: 'Good evening' }[key] + ", Sir. I'm online and ready to go.";
-  play(key);
+  const list = clips(key), t0 = Date.now();
+  playList(list);
+  loadReport().then((r) => {
+    if (!r || queue !== list || stoppedAt > t0) return; // interrupted or something else is talking
+    list.push(...r.urls);
+    if (!curAudio) next(); // the greeting already finished: carry straight on
+  });
 }
 $('core').addEventListener('click', resumeOrGreet);
 function online() { const on = navigator.onLine; $('netdot').classList.toggle('off', !on); $('nettxt').textContent = on ? 'online' : 'offline'; }
@@ -399,7 +427,7 @@ async function getFile(name, kind = 'json', maxDays = 7) {
   const fresh = hit && Date.now() - +(hit.headers.get('x-at') || 0) < maxDays * 864e5;
   if (hit && (fresh || !navigator.onLine)) return kind === 'json' ? hit.json() : hit.arrayBuffer();
   try {
-    const { data, error } = await sb.storage.from('layers').download(name);
+    const { data, error } = await withTO(sb.storage.from('layers').download(name), hit ? 8000 : 25000);
     if (error) throw error;
     const buf = await data.arrayBuffer();
     await cache.put(key, new Response(buf, { headers: { 'x-at': String(Date.now()) } }));
