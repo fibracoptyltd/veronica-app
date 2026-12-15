@@ -1208,7 +1208,7 @@ async function earsInit() {
 }
 async function onWake() {
   goTo(0);
-  say2('v', 'Yes, Wanro. I\u2019m listening.', false);
+  say2('v', 'Yes, Sir. I\u2019m listening.', false);
   setTimeout(() => $('mic').click(), 700);
 }
 $('ears').addEventListener('click', async (e) => {
@@ -1217,6 +1217,6 @@ $('ears').addEventListener('click', async (e) => {
   try {
     const s = await W.status(), r = s.on ? await W.stop() : await W.start();
     store.setItem('v_ears', r.on ? '1' : '0'); earsShow(r.on);
-    note(r.on ? 'Veronica now listens for her name. Say "Hello Veronica".' : 'Wake words switched off');
+    note(r.on ? 'I\u2019m listening for my name now. Say "Hello Veronica".' : 'I\u2019ve stopped listening for my name.');
   } catch (err) { note('Wake words could not start: ' + (err.message || err)); }
 });
