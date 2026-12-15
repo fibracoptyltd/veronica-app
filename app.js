@@ -508,7 +508,7 @@ function ensureMap(view) {
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 200 });
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('load', async () => { try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
+    map.on('load', async () => { readableNames(map); try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
     map.on('click', onMapClick);
     map.on('moveend', provTag);
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
@@ -917,6 +917,17 @@ function drawRes() {
   if (rmap && rGrid && rmap.getSource('res')) rmap.getSource('res').updateImage({ url: resImage(), coordinates: resCorners() });
 }
 const resCorners = () => { const h = rGrid.h, E = h.west + h.nx * h.step, S = h.north - h.ny * h.step; return [[h.west, h.north], [E, h.north], [E, S], [h.west, S]]; };
+/* Every map: the base map's own names in white with a crisp black outline, towns bigger, so they read over any colour or dot. */
+function readableNames(m) {
+  for (const l of m.getStyle().layers) {
+    if (l.type !== 'symbol' || !l['source-layer']) continue;
+    try {
+      m.setPaintProperty(l.id, 'text-color', l['source-layer'] === 'place' ? '#ffffff' : '#d9e6ec'); m.setPaintProperty(l.id, 'text-halo-color', '#000000');
+      m.setPaintProperty(l.id, 'text-halo-width', 2.2); m.setPaintProperty(l.id, 'text-halo-blur', 0);
+      if (l['source-layer'] === 'place') m.setLayoutProperty(l.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 4, 12, 7, 14, 10, 16, 13, 18]);
+    } catch (_) {}
+  }
+}
 function ensureRes() {
   if (rReady) return rReady;
   drawRes();
@@ -933,15 +944,7 @@ function ensureRes() {
         const firstLabel = rmap.getStyle().layers.find((l) => l.type === 'symbol')?.id;
         rmap.addSource('res', { type: 'image', url: resImage(), coordinates: resCorners() });
         rmap.addLayer({ id: 'res', type: 'raster', source: 'res', paint: { 'raster-opacity': 0.72, 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, firstLabel);
-        // Names must read on bright wind and solar colours: white text, crisp black outline, bigger towns
-        for (const l of rmap.getStyle().layers) {
-          if (l.type !== 'symbol') continue;
-          try {
-            rmap.setPaintProperty(l.id, 'text-color', '#ffffff'); rmap.setPaintProperty(l.id, 'text-halo-color', '#000000');
-            rmap.setPaintProperty(l.id, 'text-halo-width', 2.2); rmap.setPaintProperty(l.id, 'text-halo-blur', 0);
-            if (l['source-layer'] === 'place') rmap.setLayoutProperty(l.id, 'text-size', ['interpolate', ['linear'], ['zoom'], 4, 12, 7, 14, 10, 16, 13, 18]);
-          } catch (_) {}
-        }
+        readableNames(rmap);
       } catch (e) { mapLog('resource map: ' + e.message); note('Could not load the wind and solar grid.'); }
       resolve(rmap);
     });
@@ -983,12 +986,16 @@ function ensureSug() {
     new ResizeObserver(() => smap && smap.resize()).observe($('sbox'));
     smap.on('load', async () => {
       smap.resize(); smap.fitBounds([[16.4, -34.9], [32.9, -22.1]], { padding: 8, duration: 0 });
+      readableNames(smap);
       try {
         const d = await getFile('suggestions.geojson', 'json', 1);
-        $('sbar').innerHTML = `<b>Veronica's top 20 of each</b><span>${Object.keys(SUGC).map((k) => `<em><i class="sw dot" style="--c:${SUGC[k]}"></i>${k === 'bess' ? 'Battery' : k[0].toUpperCase() + k.slice(1)}</em>`).join('')}</span><small>Spare grid within 100 km, 10 km clear of parks. Scored ${esc(d.made || '')}.</small>`;
+        $('sleg').innerHTML = `<b>Veronica's top 20 of each</b><span>${Object.keys(SUGC).map((k) => `<em><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${SUGC[k]};border:1px solid #000;margin-right:3px"></i>${k === 'bess' ? 'Battery' : k[0].toUpperCase() + k.slice(1)}</em>`).join('')}</span><small>Spare grid within 100 km, 10 km clear of parks. Scored ${esc(d.made || '')}.</small>`;
         smap.addSource('sug', { type: 'geojson', data: d });
-        smap.addLayer({ id: 'sug-pt', type: 'circle', source: 'sug', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 8, 9, 13], 'circle-color': ['match', ['get', 'kind'], 'solar', SUGC.solar, 'wind', SUGC.wind, SUGC.bess], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
-        smap.addLayer({ id: 'sug-num', type: 'symbol', source: 'sug', layout: { 'text-field': ['to-string', ['get', 'rank']], 'text-font': ['Noto Sans Regular'], 'text-size': 10, 'text-allow-overlap': true }, paint: { 'text-color': '#03121a' } });
+        // Open zoomed in on the area the dots cover, so they spread out and the town names show
+        const xs = d.features.map((f) => f.geometry.coordinates[0]), ys = d.features.map((f) => f.geometry.coordinates[1]);
+        if (xs.length) smap.fitBounds([[Math.min(...xs) - 0.4, Math.min(...ys) - 0.4], [Math.max(...xs) + 0.4, Math.max(...ys) + 0.4]], { padding: { top: 20, bottom: 110, left: 20, right: 20 }, duration: 0 });
+        smap.addLayer({ id: 'sug-pt', type: 'circle', source: 'sug', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 6.5, 6, 8.5, 9, 13], 'circle-color': ['match', ['get', 'kind'], 'solar', SUGC.solar, 'wind', SUGC.wind, SUGC.bess], 'circle-opacity': 0.9, 'circle-stroke-color': '#000000', 'circle-stroke-width': 1.2 } });
+        smap.addLayer({ id: 'sug-num', type: 'symbol', source: 'sug', layout: { 'text-field': ['to-string', ['get', 'rank']], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 4, 8.5, 6, 10, 9, 12], 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#03121a' } });
         drawSug();
       } catch (e) { mapLog('suggestions: ' + e.message); note('Could not load the suggestions.'); }
       resolve(smap);

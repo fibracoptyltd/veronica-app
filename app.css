@@ -240,8 +240,8 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 #pSug{padding-left:6px;padding-right:6px}
 #pSug .mapcard{padding:8px}
 #pSug .maphead .sk{min-height:40px;font-size:13px;font-weight:700;flex-direction:row;gap:8px}
-#sbar span{justify-content:flex-start;gap:10px}
-#sbar em{display:flex;align-items:center;gap:2px}
+#sleg span{justify-content:flex-start;gap:10px}
+#sleg em{display:flex;align-items:center;gap:2px}
 #spop{z-index:6}
 
 /* 2.0.3 Dashboard colour group chips, all fit in one row */
