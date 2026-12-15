@@ -825,7 +825,7 @@ $('hreload').addEventListener('click', async () => { await caches.delete('v-laye
 // No sign-out button: too easy to hit by accident. A lost phone is signed out from the server side instead.
 
 /* ---------------- Start ---------------- */
-function startApp() { renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); checkUpdate(); }
+function startApp() { startHome().catch(() => {}); renderKpis(); const c = lastCheck(); if (c) dashFor(c.lat, c.lon); checkUpdate(); }
 /* While a finger is on the map, the page swipe stays still so pinch and pan go to the map only. */
 /* Tells you when a newer install file is on the download page. */
 async function checkUpdate() {
@@ -988,3 +988,100 @@ async function queueAt(lat, lon) {
   for (const f of z.features || []) if (polys(f.geometry).some((p) => p && p[0] && inRing([lon, lat], p[0]))) return f.properties;
   return null;
 }
+
+/* ---------------- Talk to Veronica (2.0.4) ----------------
+   She answers from her own private data: GCCA zones with queue pressure, your projects, the suggestions, DFFE counts and the watch dates.
+   No Claude brain yet (that needs Wanro's yes on cost). She never speaks with the phone's voice: answers are text, her voice stays Kokoro clips. */
+let BRIEF2 = null, ZONES = null, SUGS = null;
+const chatLog = () => { try { return JSON.parse(store.getItem('v_chat') || '[]'); } catch (e) { return []; } };
+function say2(who, html, keep = true) {
+  const m = document.createElement('div'); m.className = 'msg ' + who; m.innerHTML = html; $('msgs').append(m); $('msgs').scrollTop = 1e9;
+  if (keep) { const L = chatLog(); L.push([who, html]); store.setItem('v_chat', JSON.stringify(L.slice(-40))); }
+  return m;
+}
+const titleCase = (s) => String(s || '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()).replace(/ Mts\b/, '');
+const daysTo = (d) => Math.ceil((new Date(d + 'T00:00:00+02:00') - Date.now()) / 864e5);
+const fmtD = (d) => new Date(d + 'T12:00:00+02:00').toLocaleDateString('en-ZA', { ...TZ, day: 'numeric', month: 'long', year: 'numeric' });
+async function homeData() {
+  if (!BRIEF2) BRIEF2 = await getFile('brief.json', 'json', 1).catch(() => null);
+  if (!ZONES) ZONES = await getFile('gcca_zones.geojson').then((z) => z.features.map((f) => f.properties).filter((p) => p.spare_mw != null && p.spare_mw !== 'null')).catch(() => null);
+  if (!SUGS) SUGS = await getFile('suggestions.geojson', 'json', 1).then((z) => z.features).catch(() => null);
+}
+async function startHome() {
+  await homeData(); hudFill();
+  if (BRIEF2?.tick) { const items = BRIEF2.tick.map((k) => `<span class="${k.c}" data-ask="${esc(k.q)}">${esc(k.t)} <b>${esc(k.v)}</b></span>`).join(''); $('tk').innerHTML = items + items; }
+  const day = new Date().toLocaleDateString('en-ZA', TZ);
+  $('msgs').innerHTML = ''; chatLog().slice(-12).forEach(([w, h]) => say2(w, h, false));
+  if (store.getItem('v_chatday') !== day) { store.setItem('v_chatday', day); say2('v', morningBrief()); }
+}
+function morningBrief() {
+  const h = sastHour(), hi = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const due = (BRIEF2?.watch || []).filter((w) => new Date(w.from) <= new Date() && daysTo(w.d) >= -7).map((w) => `\u2022 ${esc(w.t)}: ${fmtD(w.d)}, ${daysTo(w.d)} days`);
+  const next = (BRIEF2?.watch || []).filter((w) => daysTo(w.d) >= 0).sort((a, b) => a.d.localeCompare(b.d))[0];
+  const c = lastCheck();
+  return `${hi}, Wanro. ${due.length ? 'Alerts today:\n' + due.join('\n') : next ? `Nothing urgent. Next watch date: ${esc(next.t)}, ${fmtD(next.d)}, in ${daysTo(next.d)} days.` : 'Nothing urgent today.'}`
+    + (c ? `\nLast study: ${placeText(c.rep) || c.lat.toFixed(4) + ', ' + c.lon.toFixed(4)}.` : '')
+    + `\nAsk me about a substation, a project, the best spots, or your watch dates.`;
+}
+function zoneLine(p) {
+  const sp = +p.spare_mw, q = p.pressure != null && p.pressure !== 'null' ? +p.pressure : null;
+  return `<b>${esc(titleCase(p.substation))}</b>: ${sp === 0 ? '<b style="color:var(--hot)">full, 0 MW spare</b>' : n0(sp) + ' MW spare'}${q != null ? `, queue ${q.toFixed(1)} times (${n0(p.queue_mw)} MW approved DFFE projects)` : ''}.\nLimits: substation ${n0(p.sub_mw)}, substation area ${n0(p.subarea_mw)}, local area ${n0(p.local_mw)}, supply area ${n0(p.supply_mw)} MW.`;
+}
+async function answer(q) {
+  const s = q.toLowerCase(), src = (t) => `<span class="src">${t}</span>`;
+  await homeData();
+  if (/\b(npfs|feasibility|study here|where am i|my location)\b/.test(s)) { hereNow(); return 'Running a new project feasibility study where you stand. The map is opening.'; }
+  for (const [w, pg] of [['dashboard', 'Dashboard'], ['resource', 'Resource'], ['suggestion', 'Suggestions'], ['project', 'Projects'], ['health', 'Health'], ['map', 'Map']])
+    if (new RegExp('\\b(open|show|go to)\\b.*' + w).test(s)) { goTo(pageIdx(pg)); return `Opening ${pg}.`; }
+  if (/\b(watch|deadline|dates?|alerts?|expir)/.test(s) && BRIEF2?.watch) return 'Your watch dates:\n' + BRIEF2.watch.map((w) => `\u2022 ${esc(w.t)}: ${fmtD(w.d)}, ${daysTo(w.d) >= 0 ? 'in ' + daysTo(w.d) + ' days' : 'passed'}`).join('\n');
+  const kind = /solar|pv/.test(s) ? 'solar' : /wind/.test(s) ? 'wind' : /batter|bess|storage/.test(s) ? 'bess' : null;
+  if (kind && /\b(best|top|suggest|where|spots?|sites?)\b/.test(s) && SUGS) {
+    const L = SUGS.filter((f) => f.properties.kind === kind).sort((a, b) => a.properties.rank - b.properties.rank).slice(0, 3);
+    return `My top ${kind === 'bess' ? 'battery' : kind} spots:\n` + L.map((f) => `<b>${esc(f.properties.title)}</b> (score ${f.properties.score}): ${esc(f.properties.why)}`).join('\n\n') + `\n<button type="button" data-go="Suggestions">Show on the Suggestions map</button>` + src('Desktop pointers from GCCA 2025, DFFE REEA 2025 Q3 and the resource atlas, not studies');
+  }
+  if (BRIEF2?.facts) for (const [k, v] of Object.entries(BRIEF2.facts)) if (s.includes(k) || (k === 'battery' && /\b(bess|storage|bw4)\b/.test(s))) return esc(v);
+  if (/\b(queue|pressure|crowded|oversubscribed)\b/.test(s) && ZONES) return 'Most crowded zones that still show spare capacity:\n' + ZONES.filter((p) => +p.spare_mw > 0 && p.pressure != null && p.pressure !== 'null').sort((a, b) => b.pressure - a.pressure).slice(0, 6).map((p) => `\u2022 ${esc(titleCase(p.substation))}: ${n0(p.spare_mw)} MW spare, queue ${(+p.pressure).toFixed(1)} times`).join('\n') + src('GCCA 2025 and DFFE REEA 2025 Q3');
+  if (/\b(most|biggest|largest|spare)\b/.test(s) && /\b(capacity|spare|grid)\b/.test(s) && ZONES) return 'Biggest spare grid capacity:\n' + [...ZONES].sort((a, b) => b.spare_mw - a.spare_mw).slice(0, 8).map((p) => `\u2022 ${esc(titleCase(p.substation))}: ${n0(p.spare_mw)} MW${p.pressure ? ', queue ' + (+p.pressure).toFixed(1) + ' times' : ''}`).join('\n') + src('GCCA 2025, lowest of the four limits');
+  const z = ZONES && ZONES.find((p) => { const n = titleCase(p.substation).split(/[ (]/)[0].toLowerCase(); return n.length > 3 && new RegExp('\\b' + n + '\\b').test(s); });
+  if (z) return zoneLine(z) + src('NTCSA GCCA 2025 (31 October 2025). Queue from DFFE REEA 2025 Q3');
+  const pj = (PROJ || []).find((p) => s.includes(p.name.toLowerCase().split(/[ (,]/)[0]) && p.name.split(/[ (,]/)[0].length > 3);
+  if (pj) return `<b>${esc(pj.name)}</b>${pj.who ? ', with ' + esc(pj.who) : ''}, ${provinceAt((pj.bbox[0] + pj.bbox[2]) / 2, (pj.bbox[1] + pj.bbox[3]) / 2) || 'outside South Africa'}, ${pj.parts} mapped shape${pj.parts === 1 ? '' : 's'}.\n<button type="button" data-go="Projects">Open Projects</button>`;
+  if (/\b(how many|count|number of)\b/.test(s)) {
+    if (!dall) await dashFor(-34.05, 24.91);
+    const g = /wind/.test(s) ? 'Wind' : /solar|pv/.test(s) ? 'Solar' : /batter|bess|storage/.test(s) ? 'Battery' : null, L = g ? dall.filter((p) => p.grp === g) : dall;
+    const ap = L.filter((p) => p.status === 'Approved');
+    return `${g ? g + ' ' : ''}DFFE applications in South Africa: <b>${n0(L.length)}</b>. Approved: ${n0(ap.length)}, at least ${n0(ap.reduce((a, p) => a + (+p.mw || 0), 0))} MW. Still in process: ${L.filter((p) => p.status === 'In process').length}.` + src('DFFE REEA 2025 Q3, repeat amendments and grid line applications left out');
+  }
+  if (/^(hi|hello|hey|morning|good (morning|afternoon|evening))\b/.test(s)) return morningBrief();
+  return `I can't answer that one on my own yet. Ask me about a substation (Theseus), a project (Hertzog), the best solar, wind or battery spots, the most spare grid, queue pressure, DFFE counts, or your watch dates.\nWhen my Claude brain is connected I'll answer anything.`;
+}
+async function ask(q) {
+  q = (q || '').trim(); if (!q) return;
+  say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
+  let a; try { a = await answer(q); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
+  w.remove(); say2('v', a);
+}
+
+function hudFill() {
+  if (ZONES) $('hGrid').textContent = n0(ZONES.reduce((a, p) => a + (+p.spare_mw || 0), 0)) + ' MW';
+  if (BRIEF2?.dffe) $('hDffe').textContent = n0(BRIEF2.dffe);
+  const nx = (BRIEF2?.watch || []).filter((w) => daysTo(w.d) >= 0).sort((a, b) => a.d.localeCompare(b.d))[0];
+  if (nx) $('hWatch').textContent = daysTo(nx.d) + ' days';
+  const top = SUGS && SUGS.find((f) => f.properties.kind === 'solar' && f.properties.rank === 1);
+  if (top) $('hTop').textContent = top.properties.title.replace('Solar 1, ', '') + ' ' + top.properties.score;
+}
+$('kpis').addEventListener('click', () => goTo(pageIdx('Dashboard')));
+$('askbar').addEventListener('submit', (e) => { e.preventDefault(); const v = $('askin').value; $('askin').value = ''; ask(v); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
+$('mic').addEventListener('click', async () => {
+  const SP = window.Capacitor?.isPluginAvailable?.('Speech') ? window.Capacitor.Plugins.Speech : null;
+  const m = $('mic'); m.classList.add('on');
+  try {
+    if (SP) { const r = await SP.listen(); if (r?.text) ask(r.text); }
+    else if (window.webkitSpeechRecognition || window.SpeechRecognition) {
+      const R = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); R.lang = 'en-ZA';
+      await new Promise((ok) => { R.onresult = (e) => ask(e.results[0][0].transcript); R.onend = ok; R.onerror = ok; R.start(); });
+    } else { $('askin').focus(); note('Tap the microphone on your keyboard to speak'); }
+  } catch (e) { note('The microphone did not start: ' + (e.message || e)); }
+  m.classList.remove('on');
+});
