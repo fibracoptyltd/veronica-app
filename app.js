@@ -307,6 +307,7 @@ function mark() {
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
   pager.style.overflowX = ['Map', 'Resource', 'Suggestions'].includes(n) ? 'hidden' : '';
   if (n === 'Suggestions') ensureSug();
+  if (n === 'Dashboard' && !dall && !dloc) { const c = lastCheck(); dashFor(c ? c.lat : -34.05, c ? c.lon : 24.91); }
   if (n === 'Resource') ensureRes();
   if (n === 'Health') runHealth();
 }
@@ -734,24 +735,38 @@ $('sheet').addEventListener('click', (e) => {
 });
 
 /* ---------------- Dashboard ---------------- */
-let drad = 50, dloc = null;
+/* Whole country, every DFFE application (Wanro, 16 Dec 2026: no radius cap). Sorted by distance from the study point, filtered by colour group. */
+const DGRP = [['Wind', '#b48cff'], ['Solar', '#ffd84d'], ['Battery', '#3ddc84'], ['Wind and solar', '#ff9adf'], ['Other', '#7fa3b0']];
+let dloc = null, dall = null, dsel = store.getItem('v_dgrp') || 'All', dshown = 0;
 async function dashFor(lat, lon) {
   dloc = { lat, lon };
-  $('rads').innerHTML = [25, 50, 100].map((r) => `<button type="button" data-rad="${r}" aria-pressed="${r === drad}">${r} km</button>`).join('');
-  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, within ${drad} km. Loading`;
-  const { data: r, error } = await sb.rpc('site_report', { lat, lon, radius_km: drad });
-  if (error) { $('dloc').textContent = 'Could not reach the database. ' + error.message; return; }
-  const g = r.gcca, sp = spare(g), d = r.dffe;
-  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, ${placeText(r)}, within ${drad} km`;
-  $('dk').innerHTML = `<div><b class="${sp === 0 ? 'full' : ''}">${g ? (sp === 0 ? 'Full' : n0(sp)) : 'n/a'}</b><span>${g ? 'MW spare, ' + esc(g.zone) : 'Outside GCCA zones'}</span></div><div><b>${d.count}</b><span>DFFE applications</span></div><div><b>${n0(d.approved_mw)}</b><span>MW approved (at least)</span></div><div><b>${d.in_process}</b><span>Still in process</span></div>`;
-  const cnt = {}; Object.entries(d.by_tech || {}).forEach(([t, n]) => { const k = /Wind/.test(t) && !/Solar|PV/.test(t) ? 'Wind' : /Solar|PV|CSP/.test(t) && !/Wind/.test(t) ? 'Solar' : /Wind/.test(t) ? 'Wind and solar' : 'Other'; cnt[k] = (cnt[k] || 0) + n; });
-  const cc = { Wind: '#b48cff', Solar: '#ffd84d', 'Wind and solar': '#ff9adf', Other: '#7fa3b0' }, tot = d.count || 1;
-  $('sbar').innerHTML = Object.keys(cc).filter((k) => cnt[k]).map((k) => `<i style="width:${(100 * cnt[k]) / tot}%;background:${cc[k]}"></i>`).join('');
-  $('leg').innerHTML = Object.keys(cc).filter((k) => cnt[k]).map((k) => `<span><i style="background:${cc[k]}"></i>${k} ${cnt[k]}</span>`).join('') || '<span>None in this circle</span>';
-  const seen = new Set(), uniq = (d.nearest || []).filter((p) => { const k = shortTitle(p.title).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-  $('near').innerHTML = uniq.slice(0, 12).map((p) => `<button type="button" data-ri="${p.id}" data-ll="${p.lat},${p.lon}" style="--c:${TECH[p.technology] || '#7fa3b0'}"><b>${esc(shortTitle(p.title))}</b><em>${n0(p.km)} km ${compass(p.deg)}</em><span>${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.status)}</span></button>`).join('') || '<p class="note">No DFFE applications in this circle.</p>';
+  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, all of South Africa. Loading`;
+  const [{ data: r, error }, all] = await Promise.all([sb.rpc('site_report', { lat, lon, radius_km: 1 }), sb.rpc('dffe_all', { lat, lon })]);
+  if (error || all.error) { $('dloc').textContent = 'Could not reach the database. ' + (error || all.error).message; return; }
+  dall = all.data || [];
+  const g = r.gcca, sp = spare(g);
+  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, ${placeText(r)}. Every DFFE application in South Africa, nearest first`;
+  $('dk').dataset.g = `<div><b class="${sp === 0 ? 'full' : ''}">${g ? (sp === 0 ? 'Full' : n0(sp)) : 'n/a'}</b><span>${g ? 'MW spare, ' + esc(g.zone) : 'Outside GCCA zones'}</span></div>`;
+  drawDash();
 }
-$('rads').addEventListener('click', (e) => { const b = e.target.closest('[data-rad]'); if (!b || !dloc) return; drad = +b.dataset.rad; dashFor(dloc.lat, dloc.lon); });
+function drawDash() {
+  if (!dall) return;
+  const cnt = {}; dall.forEach((p) => { cnt[p.grp] = (cnt[p.grp] || 0) + 1; });
+  $('dchips').innerHTML = `<button type="button" data-g="All" aria-pressed="${dsel === 'All'}">All ${dall.length}</button>` + DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<button type="button" data-g="${k}" style="--c:${c}" aria-pressed="${dsel === k}"><i></i>${k === 'Wind and solar' ? 'Hybrid' : k} ${cnt[k]}</button>`).join('');
+  $('sbar').innerHTML = DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<i style="width:${(100 * cnt[k]) / dall.length}%;background:${c}"></i>`).join('');
+  const L = dsel === 'All' ? dall : dall.filter((p) => p.grp === dsel);
+  const appr = L.filter((p) => p.status === 'Approved');
+  $('dk').innerHTML = ($('dk').dataset.g || '') + `<div><b>${n0(L.length)}</b><span>DFFE applications</span></div><div><b>${n0(appr.reduce((a, p) => a + (+p.mw || 0), 0))}</b><span>MW approved (at least)</span></div><div><b>${L.filter((p) => p.status === 'In process').length}</b><span>Still in process</span></div>`;
+  $('near').scrollTop = 0; $('near').innerHTML = ''; dshown = 0; moreDash();
+}
+function moreDash() {
+  const L = dsel === 'All' ? dall : dall.filter((p) => p.grp === dsel), col = Object.fromEntries(DGRP);
+  const add = L.slice(dshown, dshown + 60); dshown += add.length;
+  $('near').insertAdjacentHTML('beforeend', add.map((p) => `<button type="button" data-ri="${p.id}" data-ll="${p.lat},${p.lon}" style="--c:${col[p.grp]}"><b>${esc(shortTitle(p.title))}</b><em>${n0(p.km)} km ${compass(p.deg)}</em><span>${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.status)}</span></button>`).join(''));
+  if (!L.length) $('near').innerHTML = '<p class="note">No DFFE applications in this group.</p>';
+}
+$('near').addEventListener('scroll', () => { const n = $('near'); if (dall && n.scrollTop + n.clientHeight > n.scrollHeight - 300) moreDash(); }, { passive: true });
+$('dchips').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; dsel = b.dataset.g; store.setItem('v_dgrp', dsel); drawDash(); });
 $('near').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-ri]'); if (!b) return;
   const [la, lo] = b.dataset.ll.split(',').map(Number);
