@@ -549,21 +549,23 @@ async function addData() {
   tl('reea-pts', 'circle', 'reea_points', { 'circle-radius': zoomW(2.5, 6), 'circle-color': ['match', ['get', 'status'], ['Approved', 'In process'], ['match', ['get', 'technology'], 'Wind', '#b48cff', 'Solar PV', '#ffd84d', 'Wind and Solar PV', '#ff9adf', '#7fa3b0'], 'rgba(0,0,0,0)'], 'circle-stroke-color': ['match', ['get', 'technology'], 'Wind', '#b48cff', 'Solar PV', '#ffd84d', '#7fa3b0'], 'circle-stroke-width': 1 });
   tl('dx-subs', 'circle', 'grid_subs', { 'circle-radius': zoomW(1.5, 5), 'circle-color': '#04070c', 'circle-stroke-color': '#ffb547', 'circle-stroke-width': 1.5 }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 6 });
   tl('tx-subs', 'circle', 'grid_subs', { 'circle-radius': zoomW(3, 7), 'circle-color': '#04070c', 'circle-stroke-color': '#4fb4d1', 'circle-stroke-width': 2 }, { filter: ['all', ['==', ['get', 'network'], 'Tx'], ['!=', ['get', 'kind'], 'Generation Power Station']] });
-  const txt = { 'text-color': '#cfe9ef', 'text-halo-color': '#040d15', 'text-halo-width': 1.5 };
+  // Same rule as every map: crisp black outline, and labels grow as you zoom in
+  const txt = { 'text-color': '#cfe9ef', 'text-halo-color': '#000000', 'text-halo-width': 2.2, 'text-halo-blur': 0 };
+  const zs = (s) => ['interpolate', ['linear'], ['zoom'], 6, s, 9, s + 2, 12, s + 4, 15, s + 6];
   const font = ['Noto Sans Regular'];
-  tl('tx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
-  tl('dx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#ffd28a' }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 9.5, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 10.5, 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
-  const lineLab = { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'symbol-spacing': 350, 'text-max-angle': 60, 'text-keep-upright': true, 'text-offset': [0, -0.8] };
+  tl('tx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': zs(12), 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
+  tl('dx-lab', 'symbol', 'grid_subs', { ...txt, 'text-color': '#ffd28a' }, { filter: ['==', ['get', 'network'], 'Dx'], minzoom: 9.5, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': zs(11.5), 'text-offset': [0.8, 0], 'text-anchor': 'left' } });
+  const lineLab = { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': font, 'text-size': zs(12), 'symbol-spacing': 350, 'text-max-angle': 60, 'text-keep-upright': true, 'text-offset': [0, -0.8] };
   tl('tx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#8fd3e6' }, { filter: ['==', ['get', 'network'], 'Tx'], minzoom: 7, layout: lineLab });
   tl('dx-linelab', 'symbol', 'grid_lines', { ...txt, 'text-color': '#ffd28a' }, { filter: ['all', ['==', ['get', 'network'], 'Dx'], ['!=', ['get', 'name'], 'Unnamed line']], minzoom: 9.5, layout: lineLab });
-  tl('gcca-lab', 'symbol', 'gcca_zones', { ...txt, 'text-color': '#9fe8bd' }, { minzoom: 6, layout: { 'text-field': ['concat', ['get', 'substation'], '\n', ['case', ['==', ['get', 'spare_mw'], null], 'no GCCA row', ['concat', ['to-string', ['get', 'spare_mw']], ' MW spare']]], 'text-font': font, 'text-size': 11 } });
-  tl('redz-lab', 'symbol', 'redz', { ...txt, 'text-color': '#ffc2ec' }, { layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11 } });
+  tl('gcca-lab', 'symbol', 'gcca_zones', { ...txt, 'text-color': '#9fe8bd' }, { minzoom: 6, layout: { 'text-field': ['concat', ['get', 'substation'], '\n', ['case', ['==', ['get', 'spare_mw'], null], 'no GCCA row', ['concat', ['to-string', ['get', 'spare_mw']], ' MW spare']]], 'text-font': font, 'text-size': zs(12) } });
+  tl('redz-lab', 'symbol', 'redz', { ...txt, 'text-color': '#ffc2ec' }, { layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': zs(12) } });
   // EastEner's own projects, in white, on top of everything else. Private to Wanro's login.
   const poly = ['==', ['geometry-type'], 'Polygon'];
   tl('mine-fill', 'fill', 'projects', { 'fill-color': '#ffffff', 'fill-opacity': 0.12 }, { filter: poly });
   tl('mine-line', 'line', 'projects', { 'line-color': '#ffffff', 'line-width': zoomW(1.2, 2.5), 'line-opacity': 0.9 }, { filter: ['!=', ['geometry-type'], 'Point'] });
   tl('mine-pt', 'circle', 'projects', { 'circle-radius': zoomW(2.5, 5), 'circle-color': '#ffffff', 'circle-stroke-color': '#04070c', 'circle-stroke-width': 1 }, { filter: ['==', ['geometry-type'], 'Point'], minzoom: 7 });
-  tl('mine-lab', 'symbol', 'projects', { ...txt, 'text-color': '#ffffff' }, { filter: poly, minzoom: 6, layout: { 'text-field': ['step', ['zoom'], ['get', 'project'], 11, ['get', 'part']], 'text-font': font, 'text-size': 12, 'text-optional': true } });
+  tl('mine-lab', 'symbol', 'projects', { ...txt, 'text-color': '#ffffff' }, { filter: poly, minzoom: 6, layout: { 'text-field': ['step', ['zoom'], ['get', 'project'], 11, ['get', 'part']], 'text-font': font, 'text-size': zs(13), 'text-optional': true } });
   map.addSource('here', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   tl('here-fill', 'fill', 'here', { 'fill-color': '#29d6f0', 'fill-opacity': 0.08 }, { filter: ['==', ['geometry-type'], 'Polygon'] });
   tl('here-line', 'line', 'here', { 'line-color': '#7ff3ff', 'line-width': 1.5, 'line-dasharray': [3, 2] }, { filter: ['==', ['geometry-type'], 'Polygon'] });
