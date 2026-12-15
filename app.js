@@ -307,6 +307,9 @@ function mark() {
   // On the map page every touch belongs to the map. Pages still change with the bottom bar (tap or swipe on it).
   pager.style.overflowX = ['Map', 'Resource', 'Suggestions'].includes(n) ? 'hidden' : '';
   if (n === 'Suggestions') ensureSug();
+  // Pause the home page animations when it is off screen, so other pages scroll smoothly
+  document.body.classList.toggle('offhome', n !== 'Veronica');
+  document.querySelectorAll('#pHome svg').forEach((s) => { try { n === 'Veronica' ? s.unpauseAnimations() : s.pauseAnimations(); } catch (e) {} });
   if (n === 'Dashboard' && !dall && !dloc) { const c = lastCheck(); dashFor(c ? c.lat : -34.05, c ? c.lon : 24.91); }
   if (n === 'Resource') ensureRes();
   if (n === 'Health') runHealth();
@@ -615,7 +618,8 @@ function onMapClick(e) {
 function gccaText(p) {
   if (p.spare_mw == null || p.spare_mw === 'null') return 'No capacity row in the GCCA 2025 table for this zone.';
   const q = p.pressure != null && p.pressure !== 'null' ? `\nQueue: ${n0(p.queue_mw)} MW of approved DFFE projects, ${(+p.pressure).toFixed(1)} times the spare capacity` : '';
-  return `Spare: ${n0(p.spare_mw)} MW (lowest of the four limits)\nSubstation ${n0(p.sub_mw)} MW, substation area ${n0(p.subarea_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW${q}\n<span class="src">NTCSA GCCA 2025, 31 October 2025. Queue from DFFE REEA 2025 Q3, amendments and grid line applications left out</span>`;
+  const rw = p.rows && p.rows !== 'null' ? `\nThis zone has several rows: ${esc(p.rows)}. The figure above is the best one` : '';
+  return `Spare: ${n0(p.spare_mw)} MW (lowest of the four limits)${rw}\nSubstation ${n0(p.sub_mw)} MW, substation area ${n0(p.subarea_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW${q}\n<span class="src">NTCSA GCCA 2025, 31 October 2025. Queue from DFFE REEA 2025 Q3, amendments and grid line applications left out</span>`;
 }
 function shortTitle(t) {
   t = String(t).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
@@ -700,7 +704,7 @@ function renderCard() {
     <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
     <div class="sh-row"><span>Grid</span></div>
     <div class="sh-big">${r ? `
-      <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>${c.queue && c.queue.pressure != null ? `Queue: ${n0(c.queue.queue_mw)} MW approved DFFE projects, <b>${(+c.queue.pressure).toFixed(1)}x</b> the spare <i>REEA 2025 Q3</i><br>` : ''}
+      <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>${(r?.gcca_rows || []).length > 1 ? `Rows in this zone: ${r.gcca_rows.map((x) => `${esc(x.name)} ${esc(x.transformation || '')} kV ${n0(x.binding_mw)} MW`).join(', ')}<br>` : ''}${c.queue && c.queue.pressure != null ? `Queue: ${n0(c.queue.queue_mw)} MW approved DFFE projects, <b>${(+c.queue.pressure).toFixed(1)}x</b> the spare <i>REEA 2025 Q3</i><br>` : ''}
       ${r.tx_subs?.[0] ? `Tx ${esc(r.tx_subs[0].name)}, ${n0(r.tx_subs[0].kv)} kV: ${n1(r.tx_subs[0].km)} km ${compass(r.tx_subs[0].deg)}<br>` : ''}
       ${r.dx_subs?.[0] ? `Dx ${esc(r.dx_subs[0].name)}, ${n0(r.dx_subs[0].kv)} kV: ${n1(r.dx_subs[0].km)} km ${compass(r.dx_subs[0].deg)}<br>` : ''}
       ${r.lines?.[0] ? `Line ${esc(r.lines[0].name)}: ${n1(r.lines[0].km)} km` : ''} <i>Eskom grid file, private</i>`
@@ -735,44 +739,59 @@ $('sheet').addEventListener('click', (e) => {
 });
 
 /* ---------------- Dashboard ---------------- */
-/* Whole country, every DFFE application (Wanro, 16 Dec 2026: no radius cap). Sorted by distance from the study point, filtered by colour group. */
+/* Whole country, every project, in layers from EIA application down to operational (Wanro, 16 Dec 2026).
+   DFFE REEA gives the EIA and EA stages. The programme register (pipeline.json) gives award, build and operational.
+   Note: operational covers only the programme projects in the register, not every plant ever built. */
 const DGRP = [['Wind', '#b48cff'], ['Solar', '#ffd84d'], ['Battery', '#3ddc84'], ['Wind and solar', '#ff9adf'], ['Other', '#7fa3b0']];
-let dloc = null, dall = null, dsel = store.getItem('v_dgrp') || 'All', dshown = 0;
+const STG = [[1, 'EIA', 'EIA application'], [2, 'EA', 'Environmental approval'], [3, 'Award', 'Bid, preferred bidder or development'], [4, 'Build', 'Financial close and construction'], [5, 'Live', 'Operational'], [6, 'Stop', 'Refused, withdrawn, lapsed or not closed']];
+let dloc = null, dall = null, dsel = store.getItem('v_dgrp') || 'All', dstg = +(store.getItem('v_dstg') || 0);
+const stageOf = (s) => (s === 'In process' ? 1 : s === 'Approved' ? 2 : 6);
+function kmDeg(la1, lo1, la2, lo2) {
+  const r = Math.PI / 180, y = Math.sin((lo2 - lo1) * r) * Math.cos(la2 * r), x = Math.cos(la1 * r) * Math.sin(la2 * r) - Math.sin(la1 * r) * Math.cos(la2 * r) * Math.cos((lo2 - lo1) * r);
+  const a = Math.sin(((la2 - la1) * r) / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(((lo2 - lo1) * r) / 2) ** 2;
+  return [Math.round(12742 * Math.asin(Math.sqrt(a))), (Math.atan2(y, x) / r + 360) % 360];
+}
 async function dashFor(lat, lon) {
   dloc = { lat, lon };
   $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, all of South Africa. Loading`;
-  const [{ data: r, error }, all] = await Promise.all([sb.rpc('site_report', { lat, lon, radius_km: 1 }), sb.rpc('dffe_all', { lat, lon })]);
+  const [{ data: r, error }, all, pipe] = await Promise.all([sb.rpc('site_report', { lat, lon, radius_km: 1 }), sb.rpc('dffe_all', { lat, lon }), getFile('pipeline.json', 'json', 1).catch(() => [])]);
   if (error || all.error) { $('dloc').textContent = 'Could not reach the database. ' + (error || all.error).message; return; }
-  dall = all.data || [];
+  dall = (all.data || []).map((p) => ({ ...p, stage: stageOf(p.status), src: 'dffe' }))
+    .concat((pipe || []).map((p, i) => { const [km, deg] = p.lat == null ? [null, 0] : kmDeg(lat, lon, p.lat, p.lon); return { ...p, id: 'p' + i, km, deg, src: 'prog' }; }));
   const g = r.gcca, sp = spare(g);
-  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, ${placeText(r)}. Every DFFE application in South Africa, nearest first`;
+  $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, ${placeText(r)}. Every project in South Africa, by stage, nearest first`;
   $('dk').dataset.g = `<div><b class="${sp === 0 ? 'full' : ''}">${g ? (sp === 0 ? 'Full' : n0(sp)) : 'n/a'}</b><span>${g ? 'MW spare, ' + esc(g.zone) : 'Outside GCCA zones'}</span></div>`;
   drawDash();
 }
+const ladder = (n) => `<span class="lad" title="${STG[n - 1][2]}">${n === 6 ? '<i class="x"></i>' : [1, 2, 3, 4, 5].map((k) => `<i class="${k <= n ? 'f' : ''}"></i>`).join('')}<em>${STG[n - 1][1]}</em></span>`;
 function drawDash() {
   if (!dall) return;
+  const T = dsel === 'All' ? dall : dall.filter((p) => p.grp === dsel);
   const cnt = {}; dall.forEach((p) => { cnt[p.grp] = (cnt[p.grp] || 0) + 1; });
+  const sc = {}; T.forEach((p) => { sc[p.stage] = (sc[p.stage] || 0) + 1; });
   $('dchips').innerHTML = `<button type="button" data-g="All" aria-pressed="${dsel === 'All'}">All ${dall.length}</button>` + DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<button type="button" data-g="${k}" style="--c:${c}" aria-pressed="${dsel === k}"><i></i>${k === 'Wind and solar' ? 'Hybrid' : k} ${cnt[k]}</button>`).join('');
+  $('dstage').innerHTML = `<button type="button" data-s="0" aria-pressed="${dstg === 0}">All<br>${T.length}</button>` + STG.map(([n, k]) => `<button type="button" data-s="${n}" aria-pressed="${dstg === n}">${k}<br>${sc[n] || 0}</button>`).join('');
   $('sbar').innerHTML = DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<i style="width:${(100 * cnt[k]) / dall.length}%;background:${c}"></i>`).join('');
-  const L = dsel === 'All' ? dall : dall.filter((p) => p.grp === dsel);
-  const appr = L.filter((p) => p.status === 'Approved');
-  $('dk').innerHTML = ($('dk').dataset.g || '') + `<div><b>${n0(L.length)}</b><span>DFFE applications</span></div><div><b>${n0(appr.reduce((a, p) => a + (+p.mw || 0), 0))}</b><span>MW approved (at least)</span></div><div><b>${L.filter((p) => p.status === 'In process').length}</b><span>Still in process</span></div>`;
-  $('near').scrollTop = 0; $('near').innerHTML = ''; dshown = 0; moreDash();
+  const L = dstg ? T.filter((p) => p.stage === dstg) : T;
+  const mw = L.reduce((a, p) => a + (p.stage >= 2 && p.stage <= 5 ? +p.mw || 0 : 0), 0);
+  $('dk').innerHTML = ($('dk').dataset.g || '') + `<div><b>${n0(L.length)}</b><span>Projects in this view</span></div><div><b>${n0(mw)}</b><span>MW approved or further</span></div><div><b>${n0(L.filter((p) => p.stage === 1).length)}</b><span>Still in EIA</span></div>`;
+  const col = Object.fromEntries(DGRP);
+  const row = (p) => `<button type="button" ${p.src === 'prog' ? `data-pi="${p.id}"` : `data-ri="${p.id}"`} data-ll="${p.lat},${p.lon}" style="--c:${col[p.grp]}"><b>${esc(p.src === 'prog' ? p.title : shortTitle(p.title))}</b><em>${p.km == null ? 'place<br>unknown' : n0(p.km) + ' km ' + compass(p.deg)}</em><span>${ladder(p.stage)}${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.src === 'prog' ? p.programme + ', ' + p.status : p.status)}</span></button>`;
+  const order = (A) => A.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9)).map(row).join('');
+  const html = (dstg ? [STG[dstg - 1]] : STG).map(([n, , name]) => { const S = L.filter((p) => p.stage === n); return S.length ? `<h4 class="stg">${n === 6 ? '' : n + '. '}${name}<small>${S.length}</small></h4>` + order(S) : ''; }).join('');
+  const nr = $('near'); nr.innerHTML = html || '<p class="note">No projects in this group.</p>'; nr.scrollTop = 0;
 }
-function moreDash() {
-  const L = dsel === 'All' ? dall : dall.filter((p) => p.grp === dsel), col = Object.fromEntries(DGRP);
-  const add = L.slice(dshown, dshown + 60); dshown += add.length;
-  $('near').insertAdjacentHTML('beforeend', add.map((p) => `<button type="button" data-ri="${p.id}" data-ll="${p.lat},${p.lon}" style="--c:${col[p.grp]}"><b>${esc(shortTitle(p.title))}</b><em>${n0(p.km)} km ${compass(p.deg)}</em><span>${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.status)}</span></button>`).join(''));
-  if (!L.length) $('near').innerHTML = '<p class="note">No DFFE applications in this group.</p>';
-}
-$('near').addEventListener('scroll', () => { const n = $('near'); if (dall && n.scrollTop + n.clientHeight > n.scrollHeight - 300) moreDash(); }, { passive: true });
 $('dchips').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; dsel = b.dataset.g; store.setItem('v_dgrp', dsel); drawDash(); });
+$('dstage').addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (!b) return; dstg = +b.dataset.s; store.setItem('v_dstg', dstg); drawDash(); });
 $('near').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-ri]'); if (!b) return;
+  const b = e.target.closest('[data-ri],[data-pi]'); if (!b) return;
+  const pp = b.dataset.pi ? dall.find((x) => x.id === b.dataset.pi) : null;
+  if (pp && pp.lat == null) return note(pp.title + ': the register gives no place for it yet');
   const [la, lo] = b.dataset.ll.split(',').map(Number);
   on.env = 1; drawLayerBtns(); goTo(pageIdx('Map'));
   await ensureMap(); applyVis(); map.resize();
   map.flyTo({ center: [lo, la], zoom: 11 });
+  if (pp) return showPop(pp.title, `${esc(pp.programme)}, ${esc(pp.technology)}, ${pp.mw ? n0(pp.mw) + ' MW' : 'MW not stated'}\nStage: ${STG[pp.stage - 1][2]} (${esc(pp.status)})\n${esc(pp.note || '')}\nDeveloper: ${esc(pp.developer || 'not stated')}\nPlaced ${esc(pp.where)}\n<span class="src">Programme register, October to December 2026</span>`, checkBtn(la, lo));
   const p = reeaById.get(+b.dataset.ri)?.properties;
   if (p) showPop(shortTitle(p.title), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || '')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status)}\nDFFE reference ${esc(p.dffe_ref)}`, checkBtn(la, lo));
 });
@@ -1008,6 +1027,7 @@ async function homeData() {
   if (!SUGS) SUGS = await getFile('suggestions.geojson', 'json', 1).then((z) => z.features).catch(() => null);
 }
 async function startHome() {
+  earsInit().catch(() => {});
   await homeData(); hudFill();
   if (BRIEF2?.tick) { const items = BRIEF2.tick.map((k) => `<span class="${k.c}" data-ask="${esc(k.q)}">${esc(k.t)} <b>${esc(k.v)}</b></span>`).join(''); $('tk').innerHTML = items + items; }
   const day = new Date().toLocaleDateString('en-ZA', TZ);
@@ -1084,4 +1104,33 @@ $('mic').addEventListener('click', async () => {
     } else { $('askin').focus(); note('Tap the microphone on your keyboard to speak'); }
   } catch (e) { note('The microphone did not start: ' + (e.message || e)); }
   m.classList.remove('on');
+  WK()?.resume?.().catch(() => {});
+});
+
+/* ---------------- Wake words (2.0.5): "Hello Veronica" and friends, heard offline on the phone ---------------- */
+const WK = () => (window.Capacitor?.isPluginAvailable?.('Wake') ? window.Capacitor.Plugins.Wake : null);
+let earsReady = false;
+function earsShow(on) { $('earsTxt').textContent = on ? 'ON' : 'OFF'; $('ears').classList.toggle('on', !!on); }
+async function earsInit() {
+  const W = WK(); if (!W) return;
+  $('ears').hidden = false;
+  if (!earsReady) { earsReady = true; W.addListener('wake', onWake); }
+  const s = await W.status();
+  if (store.getItem('v_ears') === '1' && !s.on) { try { s.on = (await W.start()).on; } catch (e) {} }
+  earsShow(s.on);
+  if (s.woke) onWake();
+}
+async function onWake() {
+  goTo(0);
+  say2('v', 'Yes, Wanro. I\u2019m listening.', false);
+  setTimeout(() => $('mic').click(), 700);
+}
+$('ears').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const W = WK(); if (!W) return;
+  try {
+    const s = await W.status(), r = s.on ? await W.stop() : await W.start();
+    store.setItem('v_ears', r.on ? '1' : '0'); earsShow(r.on);
+    note(r.on ? 'Veronica now listens for her name. Say "Hello Veronica".' : 'Wake words switched off');
+  } catch (err) { note('Wake words could not start: ' + (err.message || err)); }
 });

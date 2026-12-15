@@ -337,3 +337,47 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 /* 2.0.4 the circles drift slowly around the background, like ground trackers */
 .bub{animation:bzoom var(--d) ease-in-out infinite alternate,drift var(--t) ease-in-out infinite}
 @keyframes drift{0%,100%{translate:0 0}25%{translate:var(--x1) var(--y1)}50%{translate:var(--x2) var(--y2)}75%{translate:var(--x3) var(--y3)}}
+
+/* 2.0.5 ticker: items sit in one line, never stacked */
+.tk{flex:none;width:max-content}
+.tk span{flex:none;display:inline-block}
+
+/* 2.0.5 wake words switch, top centre of the HUD */
+.hl.tc{top:6px;left:50%;transform:translateX(-50%);text-align:center}
+.hl.tc::before{display:none}
+.hl.tc b{font-size:13px;color:var(--soft)}
+.hl.tc.on{border-color:#3ddc84;box-shadow:0 0 10px #3ddc8466}
+.hl.tc.on b{color:#7ff0b0}
+
+/* 2.0.5 Dashboard stage layers, smooth scrolling */
+.dstage button{min-height:36px;font-size:10.5px;line-height:1.15}
+.dstage button[aria-pressed=true]{border-color:var(--glow);box-shadow:0 0 8px var(--glow) inset;color:var(--ink)}
+.near{display:block;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;overflow-anchor:none}
+.near button{width:100%;margin-bottom:6px;content-visibility:auto;contain-intrinsic-size:auto 52px}
+.near .stg{position:sticky;top:0;z-index:2;margin:0 0 6px;padding:5px 8px;background:#06121b;border:1px solid var(--line);border-radius:8px;font:700 13px Rajdhani,sans-serif;letter-spacing:.08em;color:var(--neon);display:flex;justify-content:space-between}
+.near .stg small{color:var(--soft);font-weight:600}
+.lad{display:inline-flex;align-items:center;gap:2px;margin-right:6px;vertical-align:middle}
+.lad i{width:6px;height:6px;border-radius:50%;border:1px solid var(--neon);opacity:.6}
+.lad i.f{background:var(--neon);opacity:1;box-shadow:0 0 4px var(--glow)}
+.lad i.x{width:8px;height:8px;border-color:var(--hot);background:var(--hot)}
+.lad em{font-style:normal;font-size:10px;color:var(--neon);margin-left:3px;letter-spacing:.04em}
+
+.offhome #pHome *,.offhome #pHome *::before,.offhome #pHome *::after{animation-play-state:paused!important}
+
+/* 2.0.5 circles clearly visible: brighter, bigger, floating over the HUD sides (Wanro: "almost nothing here") */
+.bubs{z-index:2}
+#pHome .hud{background:radial-gradient(circle at 50% 50%,#0a344688 0,#04121c55 50%,transparent 75%)}
+.bub{opacity:.6}
+@keyframes bzoom{0%{transform:scale(.85);opacity:.42}100%{transform:scale(1.12);opacity:.78}}
+.bub .b1{fill:#29d6f014;stroke-width:1.4}
+.bub .ic{stroke-width:1.1}
+.bub small{font-size:9px;opacity:.9}
+.hud .core,.chat,.kpis,.ticker,#pHome .say{position:relative;z-index:3}
+.hud .hl{z-index:4}
+#pHome .chat{background:#050f17f5}
+
+/* layering: circles float over the HUD sides, under the readouts, tiles, ticker and talk card */
+#pHome>.bubs{z-index:2}
+#pHome>.hud{z-index:auto}
+#pHome>.chat,#pHome>.kpis,#pHome>.ticker,#pHome>.say{z-index:3}
+#pHome .hud .hl{z-index:4}
