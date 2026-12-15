@@ -19,6 +19,13 @@ const compass = (d) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((
 const bars = $('bars');
 bars.innerHTML = Array.from({ length: 14 }, () => '<span></span>').join('');
 let tick = null, curAudio = null;
+/* Every clip is one mp3 per sentence (audio/parts.json says how many), so she can stop and pick up again.
+   Any touch while she talks: she stops at once and remembers the sentence she was on.
+   A tap on the core afterwards: "Right. As I was saying..." and she carries on from that sentence. */
+let PARTS = {}, queue = [], qi = 0, pending = null, stoppedAt = 0;
+fetch('audio/parts.json').then((r) => r.json()).then((j) => (PARTS = j)).catch(() => {});
+const clips = (key) => PARTS[key] ? Array.from({ length: PARTS[key] }, (_, i) => key + '_' + (i + 1)) : [key + '_1'];
+const speaking = () => !!curAudio && !curAudio.paused && !curAudio.ended;
 function talking(on) {
   $('core').classList.toggle('talk', on);
   clearInterval(tick);
@@ -26,12 +33,35 @@ function talking(on) {
   if (on) tick = setInterval(() => bs.forEach((x) => (x.style.height = 4 + Math.random() * 14 + 'px')), 120);
   else bs.forEach((x) => (x.style.height = '6px'));
 }
-function play(key) {
+function playList(list, from = 0) {
   try { if (curAudio) curAudio.pause(); } catch (e) {}
-  const a = new Audio('audio/' + key + '.mp3');
-  curAudio = a; a.onended = () => talking(false); a.onerror = () => talking(false);
-  talking(true);
-  a.play().catch(() => talking(false));
+  queue = list; qi = from; pending = null;
+  next();
+}
+function next() {
+  if (qi >= queue.length) { curAudio = null; talking(false); return; }
+  const a = new Audio('audio/' + queue[qi] + '.mp3');
+  curAudio = a; talking(true);
+  a.onended = () => { if (curAudio !== a) return; qi++; next(); };
+  a.onerror = () => { if (curAudio !== a) return; qi++; next(); };
+  a.play().catch(() => { if (curAudio === a) { curAudio = null; talking(false); } });
+}
+function play(key) { playList(clips(key)); }
+function hush() {
+  if (!speaking()) return false;
+  const left = queue.slice(qi).filter((k) => !k.startsWith('resume_'));
+  try { curAudio.pause(); } catch (e) {}
+  curAudio = null; talking(false);
+  pending = left.length ? { list: left, at: Date.now() } : null;
+  stoppedAt = Date.now();
+  return true;
+}
+// Any touch anywhere while she talks makes her stop straight away.
+document.addEventListener('pointerdown', () => hush(), true);
+function resumeOrGreet() {
+  if (Date.now() - stoppedAt < 800) return; // this same touch just stopped her: stay quiet
+  if (pending && Date.now() - pending.at < 30 * 60000) { const p = pending; playList([...clips('resume'), ...p.list]); return; }
+  greet(true);
 }
 
 /* ---------------- Vault: the sign-in is kept encrypted with your PIN (and fingerprint) ---------------- */
@@ -343,10 +373,10 @@ function greet(fromCore) {
   const first = localStorage.getItem('vGreet') !== day;
   if (!first && !fromCore) return;
   localStorage.setItem('vGreet', day);
-  $('say').textContent = { gm: 'Good morning', ga: 'Good afternoon', ge: 'Good evening' }[key] + ', Wanro. Veronica is online.';
+  $('say').textContent = { gm: 'Good morning', ga: 'Good afternoon', ge: 'Good evening' }[key] + ", Sir. I'm online and ready to go.";
   play(key);
 }
-$('core').addEventListener('click', () => greet(true));
+$('core').addEventListener('click', resumeOrGreet);
 function online() { const on = navigator.onLine; $('netdot').classList.toggle('off', !on); $('nettxt').textContent = on ? 'online' : 'offline'; }
 addEventListener('online', online); addEventListener('offline', online); online();
 $('today').textContent = new Date().toLocaleDateString('en-ZA', { ...TZ, weekday: 'short', day: 'numeric', month: 'short' });
@@ -661,7 +691,7 @@ async function hereNow() {
   if (!navigator.geolocation) { play('nogps'); $('vsay').textContent = 'This device gives no location.'; return; }
   navigator.geolocation.getCurrentPosition(
     (p) => check(+p.coords.latitude.toFixed(5), +p.coords.longitude.toFixed(5), 'Site where I stand', Math.round(p.coords.accuracy)),
-    () => { play('nogps'); $('vsay').textContent = "I can't get your location. Check that location is on for Veronica."; },
+    () => { play('nogps'); $('vsay').textContent = "I can't get your location. Check that location is on for this app."; },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
 }
 document.querySelectorAll('.here.npfs').forEach((b) => b.addEventListener('click', hereNow));
