@@ -1125,7 +1125,7 @@ function morningBrief() {
   const due = (BRIEF2?.watch || []).filter((w) => new Date(w.from) <= new Date() && daysTo(w.d) >= -7).map((w) => `\u2022 ${esc(w.t)}: ${fmtD(w.d)}, ${daysTo(w.d)} days`);
   const next = (BRIEF2?.watch || []).filter((w) => daysTo(w.d) >= 0).sort((a, b) => a.d.localeCompare(b.d))[0];
   const c = lastCheck();
-  return `${hi}, Wanro. ${due.length ? 'Alerts today:\n' + due.join('\n') : next ? `Nothing urgent. Next watch date: ${esc(next.t)}, ${fmtD(next.d)}, in ${daysTo(next.d)} days.` : 'Nothing urgent today.'}`
+  return `${hi}, Sir. ${due.length ? 'Alerts today:\n' + due.join('\n') : next ? `Nothing urgent. Next watch date: ${esc(next.t)}, ${fmtD(next.d)}, in ${daysTo(next.d)} days.` : 'Nothing urgent today.'}`
     + (c ? `\nLast study: ${placeText(c.rep) || c.lat.toFixed(4) + ', ' + c.lon.toFixed(4)}.` : '')
     + `\nAsk me about a substation, a project, the best spots, or your watch dates.`;
 }
@@ -1159,7 +1159,26 @@ async function answer(q) {
     return `${g ? g + ' ' : ''}DFFE applications in South Africa: <b>${n0(L.length)}</b>. Approved: ${n0(ap.length)}, at least ${n0(ap.reduce((a, p) => a + (+p.mw || 0), 0))} MW. Still in process: ${L.filter((p) => p.status === 'In process').length}.` + src('DFFE REEA 2025 Q3, repeat amendments and grid line applications left out');
   }
   if (/^(hi|hello|hey|morning|good (morning|afternoon|evening))\b/.test(s)) return morningBrief();
-  return `I can't answer that one on my own yet. Ask me about a substation (Theseus), a project (Hertzog), the best solar, wind or battery spots, the most spare grid, queue pressure, DFFE counts, or your watch dates.\nWhen my Claude brain is connected I'll answer anything.`;
+  return brain(q);
+}
+/* Her brain: Claude, through the private 'brain' function in Supabase. The key never touches this phone. */
+async function brain(q) {
+  if (!navigator.onLine) return "I need signal to think that one through, Sir. Ask me again when you have a connection.";
+  const strip = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const history = chatLog().slice(-9, -1).map(([w, h]) => ({ role: w === 'me' ? 'user' : 'assistant', content: strip(h) })).filter((m) => m.content);
+  const c = lastCheck();
+  const context = c ? `Last site check ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}, ${placeText(c.rep) || ''}` : '';
+  try {
+    const { data, error } = await withTO(sb.functions.invoke('brain', { body: { q, history, context } }), 60000);
+    if (error) throw error;
+    if (data?.answer) return esc(data.answer);
+    if (data?.error === 'nokey') return "My brain isn't connected yet, Sir. The Claude key still has to be saved in Supabase.";
+    if (data?.error === 'badkey') return "The Claude key in Supabase isn't working, Sir. It may have been deleted or the spending cap is used up.";
+    if (data?.error === 'busy') return "Claude is busy right now, Sir. Ask me again in a minute.";
+    return "I couldn't think that through just now, Sir. " + esc(data?.detail || data?.error || '');
+  } catch (e) {
+    return e.message === 'timeout' ? "That took too long on this signal, Sir. Ask me again in a moment." : "I couldn't reach my brain just now, Sir. " + esc(e.message || e);
+  }
 }
 async function ask(q) {
   q = (q || '').trim(); if (!q) return;
