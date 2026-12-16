@@ -1314,6 +1314,7 @@ async function ask(q, spoken) {
   q = (q || '').trim(); if (!q) { convo = false; return; }
   if (spoken && /^(thanks?|thank you|that'?s all|stop|bye|goodbye|cheers)\b.{0,20}$/i.test(q)) { convo = false; say2('me', esc(q)); say2('v', 'Any time, Sir.'); return; }
   convo = !!spoken;
+  vlog('asked', { text: q.slice(0, 300), spoken: !!spoken }); // the words only, never audio, so Claude can follow his tests
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
   let a; try { a = await answer(q, spoken); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
   w.remove(); say2('v', a);
@@ -1322,7 +1323,8 @@ async function ask(q, spoken) {
   const ok = await speakLive(a);
   if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; }
 }
-function convoNext() { if (convo && !micOn && Date.now() - stoppedAt > 1500) setTimeout(() => { if (convo && !live && !micOn) $('mic').click(); }, 400); }
+// 2.1.7: Wanro wants her to answer only when he says her name, so she no longer listens again by herself after an answer.
+function convoNext() { return; if (convo && !micOn && Date.now() - stoppedAt > 1500) setTimeout(() => { if (convo && !live && !micOn) $('mic').click(); }, 400); }
 
 function hudFill() {
   if (ZONES) $('hGrid').textContent = n0(ZONES.reduce((a, p) => a + (+p.spare_mw || 0), 0)) + ' MW';
@@ -1376,6 +1378,7 @@ async function earsInit() {
 }
 async function onWake() {
   goTo(0);
+  try { const st = await WK()?.status?.(); vlog('wake', { heard: st?.heard || '' }); } catch (e) {}
   say2('v', 'Yes, Sir. I\u2019m listening.', false);
   setTimeout(() => $('mic').click(), 700);
 }
