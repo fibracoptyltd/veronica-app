@@ -1317,6 +1317,8 @@ async function ask(q, spoken) {
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
   let a; try { a = await answer(q, spoken); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
   w.remove(); say2('v', a);
+  // 2.1.6: typed question gets a quiet text answer; spoken question gets her voice straight back
+  if (!spoken) return;
   const ok = await speakLive(a);
   if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; }
 }
