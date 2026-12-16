@@ -121,7 +121,7 @@ async function voiceSetup() {
       V.addListener('progress', (e) => { if (e.done) note('My voice is installed, Sir.'); else if (e.pct >= 0) note(`Downloading my voice: ${e.pct}% (once only, about 117 MB)`, 4000); });
       V.addListener('sentence', (e) => { if (live && e.id === live.id) live.i = e.i; });
       V.addListener('start', (e) => vlog('start', e));
-      V.addListener('end', (e) => { vlog('end', e); if (live && e.id === live.id) { live = null; talking(false); } });
+      V.addListener('end', (e) => { vlog('end', e); if (live && e.id === live.id) { live = null; talking(false); convoNext(); } });
       V.addListener('error', (e) => { vlog('error', e); if (live && e.id === live.id) { live = null; talking(false); } });
     }
     let s = await V.status();
@@ -136,6 +136,7 @@ function vlog(what, e) { try { sb.from('diag').insert({ v: VERSION, data: { voic
 
 function hush() {
   if (live) {
+    convo = false;
     const left = live.parts.slice(live.i);
     VC()?.stop().catch(() => {});
     live = null; talking(false);
@@ -1233,12 +1234,15 @@ function zoneLine(p) {
   const sp = +p.spare_mw, q = p.pressure != null && p.pressure !== 'null' ? +p.pressure : null;
   return `<b>${esc(titleCase(p.substation))}</b>: ${sp === 0 ? '<b style="color:var(--hot)">full, 0 MW spare</b>' : n0(sp) + ' MW spare'}${q != null ? `, queue ${q.toFixed(1)} times (${n0(p.queue_mw)} MW approved DFFE projects)` : ''}.\nLimits: substation ${n0(p.sub_mw)}, substation area ${n0(p.subarea_mw)}, local area ${n0(p.local_mw)}, supply area ${n0(p.supply_mw)} MW.`;
 }
-async function answer(q) {
+async function answer(q, spoken) {
   const s = q.toLowerCase(), src = (t) => `<span class="src">${t}</span>`;
   await homeData();
-  if (/\b(npfs|feasibility|study here|where am i|my location)\b/.test(s)) { hereNow(); return 'Running a new project feasibility study where you stand. The map is opening.'; }
+  const short = s.split(/\s+/).length <= 7;
+  if (short && /\b(npfs|feasibility|study here|where am i|my location)\b/.test(s)) { hereNow(); return 'Running a new project feasibility study where you stand. The map is opening.'; }
   for (const [w, pg] of [['dashboard', 'Dashboard'], ['resource', 'Resource'], ['suggestion', 'Suggestions'], ['project', 'Projects'], ['health', 'Health'], ['map', 'Map']])
-    if (new RegExp('\\b(open|show|go to)\\b.*' + w).test(s)) { goTo(pageIdx(pg)); return `Opening ${pg}.`; }
+    if (short && new RegExp('\\b(open|show|go to)\\b.*' + w).test(s)) { goTo(pageIdx(pg)); return `Opening ${pg}.`; }
+  // 2.1.5: anything spoken, or any real question, goes to her brain with the field data. The quick fixed answers are for short typed look-ups.
+  if (spoken || !short) return brain(q);
   if (/\b(watch|deadline|dates?|alerts?|expir)/.test(s) && BRIEF2?.watch) return 'Your watch dates:\n' + BRIEF2.watch.map((w) => `\u2022 ${esc(w.t)}: ${fmtD(w.d)}, ${daysTo(w.d) >= 0 ? 'in ' + daysTo(w.d) + ' days' : 'passed'}`).join('\n');
   const kind = /solar|pv/.test(s) ? 'solar' : /wind/.test(s) ? 'wind' : /batter|bess|storage/.test(s) ? 'bess' : null;
   if (kind && /\b(best|top|suggest|where|spots?|sites?)\b/.test(s) && SUGS) {
@@ -1261,13 +1265,36 @@ async function answer(q) {
   if (/^(hi|hello|hey|morning|good (morning|afternoon|evening))\b/.test(s)) return morningBrief();
   return brain(q);
 }
+/* 2.1.5: what the brain knows about where Wanro is. A site check from the last 30 minutes is used as it is.
+   Otherwise she quietly takes a fresh GPS fix and runs the same site report as NPFS-CL, without leaving the page. */
+async function fieldContext() {
+  const pack = (c, fresh) => {
+    const o = { where: fresh ? 'where Wanro is standing now' : `site checked ${Math.round((Date.now() - c.at) / 60000)} minutes ago (${c.title || ''})`,
+      lat: c.lat, lon: c.lon, gps_accuracy_m: c.acc || null, place: placeText(c.rep) || null,
+      wind_150m: c.wind?.[150] || null, solar: c.solar || null, queue: c.queue || null, site_report: c.rep || null };
+    let s = JSON.stringify(o);
+    if (s.length > 9000) { if (o.site_report) delete o.site_report.dffe_list; s = JSON.stringify(o).slice(0, 9000); }
+    return s;
+  };
+  const c = lastCheck();
+  if (c && c.rep && Date.now() - (c.at || 0) < 30 * 60000) return pack(c, false);
+  try {
+    const p = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 8000, maximumAge: 120000 }) : no());
+    const lat = +p.coords.latitude.toFixed(5), lon = +p.coords.longitude.toFixed(5);
+    const [rep, res, queue] = await Promise.all([
+      withTO(sb.rpc('site_report', { lat, lon, radius_km: 25 }), 12000).then((r) => r.data).catch(() => null),
+      resourceAt(lat, lon).catch(() => null), queueAt(lat, lon).catch(() => null)]);
+    return pack({ lat, lon, acc: Math.round(p.coords.accuracy), at: Date.now(), rep, wind: res?.wind, solar: res?.solar, queue }, true);
+  } catch (e) {
+    return c ? pack(c, false) : '';
+  }
+}
 /* Her brain: Claude, through the private 'brain' function in Supabase. The key never touches this phone. */
 async function brain(q) {
   if (!navigator.onLine) return "I need signal to think that one through, Sir. Ask me again when you have a connection.";
   const strip = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const history = chatLog().slice(-9, -1).map(([w, h]) => ({ role: w === 'me' ? 'user' : 'assistant', content: strip(h) })).filter((m) => m.content);
-  const c = lastCheck();
-  const context = c ? `Last site check ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)}, ${placeText(c.rep) || ''}` : '';
+  const context = await fieldContext();
   try {
     const { data, error } = await withTO(sb.functions.invoke('brain', { body: { q, history, context } }), 60000);
     if (error) throw error;
@@ -1280,13 +1307,20 @@ async function brain(q) {
     return e.message === 'timeout' ? "That took too long on this signal, Sir. Ask me again in a moment." : "I couldn't reach my brain just now, Sir. " + esc(e.message || e);
   }
 }
-async function ask(q) {
-  q = (q || '').trim(); if (!q) return;
+/* 2.1.5 conversation: when Wanro spoke, she answers out loud and then listens again by herself,
+   so they can talk back and forth. It ends when he says nothing for a few seconds, says "thanks" or "that's all", or touches the screen. */
+let convo = false;
+async function ask(q, spoken) {
+  q = (q || '').trim(); if (!q) { convo = false; return; }
+  if (spoken && /^(thanks?|thank you|that'?s all|stop|bye|goodbye|cheers)\b.{0,20}$/i.test(q)) { convo = false; say2('me', esc(q)); say2('v', 'Any time, Sir.'); return; }
+  convo = !!spoken;
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
-  let a; try { a = await answer(q); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
+  let a; try { a = await answer(q, spoken); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
   w.remove(); say2('v', a);
-  speakLive(a).then((ok) => { if (!ok && voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); });
+  const ok = await speakLive(a);
+  if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; }
 }
+function convoNext() { if (convo && !micOn && Date.now() - stoppedAt > 1500) setTimeout(() => { if (convo && !live && !micOn) $('mic').click(); }, 400); }
 
 function hudFill() {
   if (ZONES) $('hGrid').textContent = n0(ZONES.reduce((a, p) => a + (+p.spare_mw || 0), 0)) + ' MW';
@@ -1313,7 +1347,7 @@ $('mic').addEventListener('click', async () => {
       $('askin').value = ''; $('askin').placeholder = 'Listening… tap the microphone again when you’re done';
       const r = await SP.listen();
       $('askin').placeholder = 'Ask Veronica'; $('askin').value = '';
-      if (r?.text) ask(r.text);
+      if (r?.text) ask(r.text, true); else convo = false;
     }
     else if (window.webkitSpeechRecognition || window.SpeechRecognition) {
       const R = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); R.lang = 'en-ZA';
