@@ -1300,7 +1300,7 @@ async function brain(q) {
     if (error) throw error;
     if (data?.answer) return esc(data.answer);
     if (data?.error === 'nokey') return "My brain isn't connected yet, Sir. The Claude key still has to be saved in Supabase.";
-    if (data?.error === 'badkey') return "The Claude key in Supabase isn't working, Sir. It may have been deleted or the spending cap is used up.";
+    if (data?.error === 'badkey') return "My brain is not connected yet, Sir. The Claude key saved in Supabase is wrong and needs to be pasted again.";
     if (data?.error === 'busy') return "Claude is busy right now, Sir. Ask me again in a minute.";
     return "I couldn't think that through just now, Sir. " + esc(data?.detail || data?.error || '');
   } catch (e) {
