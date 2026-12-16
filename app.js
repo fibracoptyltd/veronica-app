@@ -35,6 +35,7 @@ function talking(on) {
 }
 function playList(list, from = 0) {
   try { if (curAudio) curAudio.pause(); } catch (e) {}
+  if (live) { VC()?.stop().catch(() => {}); live = null; }
   queue = list; qi = from; pending = null;
   next();
 }
@@ -47,7 +48,101 @@ function next() {
   a.play().catch(() => { if (curAudio === a) { curAudio = null; talking(false); } });
 }
 function play(key) { playList(clips(key)); }
+/* ---------------- Live voice (2.1.5): Kokoro af_heart on the phone, for answers she has no recording for ---------------- */
+const VC = () => (window.Capacitor?.isPluginAvailable?.('Voice') ? window.Capacitor.Plugins.Voice : null);
+const VOICE_URL = 'https://github.com/fibracoptyltd/veronica-app/releases/download/voice-1/veronica-voice-1.zip';
+let live = null; // { id, parts, i } while she speaks a live answer
+let voiceState = 'none';
+function splitSentences(t) {
+  const out = [];
+  t.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/).forEach((s) => {
+    s = s.trim(); if (!s) return;
+    if (s.length <= 180) { out.push(s); return; }
+    let b = '';
+    s.split(/(?<=[,;:])\s+/).forEach((p) => { if (b && b.length + p.length > 160) { out.push(b); b = ''; } b = b ? b + ' ' + p : p; });
+    if (b) out.push(b);
+  });
+  return out;
+}
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = ' ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+function words(n) {
+  n = Math.floor(n);
+  if (n < 20) return ONES[n];
+  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : '');
+  if (n < 1000) return ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' and ' + words(n % 100) : '');
+  for (const [v, w] of [[1e9, 'billion'], [1e6, 'million'], [1e3, 'thousand']])
+    if (n >= v) { const r = n % v; return words(n / v) + ' ' + w + (r ? (r < 100 ? ' and ' : ' ') + words(r) : ''); }
+  return String(n);
+}
+function sayNumber(s) {
+  const neg = s.startsWith('-'); s = s.replace(/^-/, '').replace(/,/g, '');
+  const [a, b] = s.split('.');
+  let out = (neg ? 'minus ' : '');
+  const n = +a;
+  if (!b && a.length === 4 && n >= 1900 && n <= 2099) out += n < 2000 ? words(Math.floor(n / 100)) + ' ' + (n % 100 ? (n % 100 < 10 ? 'oh ' : '') + words(n % 100) : 'hundred') : n % 1000 < 10 ? words(n) : 'twenty ' + words(n % 100);
+  else out += words(n);
+  if (b) out += ' point ' + b.split('').map((d) => ONES[+d]).join(' ');
+  return out;
+}
+/* Turns the answer on screen into words she can say: no sources, buttons or symbols, numbers and short forms spelt out. */
+function speakable(html) {
+  const d = document.createElement('div'); d.innerHTML = html;
+  d.querySelectorAll('.src, button, script, style').forEach((x) => x.remove());
+  let t = d.textContent.replace(/•/g, '. ').replace(/\n+/g, '. ').replace(/[*_#>`]/g, ' ');
+  const units = [[/(\d)\s*MWp\b/g, '$1 megawatts peak'], [/(\d)\s*MWac\b/g, '$1 megawatts A C'], [/(\d)\s*MW\b/g, '$1 megawatts'], [/(\d)\s*GW\b/g, '$1 gigawatts'],
+    [/(\d)\s*kWh\b/g, '$1 kilowatt hours'], [/(\d)\s*kV\b/g, '$1 kilovolts'], [/(\d)\s*km\b/g, '$1 kilometres'], [/(\d)\s*m\/s\b/g, '$1 metres per second'],
+    [/(\d)\s*m\b/g, '$1 metres'], [/(\d)\s*%/g, '$1 percent'], [/(\d)\s*[x×](?=\W|$)/g, '$1 times'], [/\bR\s?(\d[\d,.]*)\s*(million|billion|thousand)?/g, (m, n, w) => n + (w ? ' ' + w : '') + ' rand'],
+    [/(\d{1,2}):(\d{2})/g, (m, h, mm) => words(+h) + (+mm ? ' ' + (+mm < 10 ? 'oh ' : '') + words(+mm) : " o'clock")], [/\s+-\s+/g, ', '], [/&/g, ' and '], [/\//g, ' or ']];
+  units.forEach(([re, to]) => (t = t.replace(re, to)));
+  t = t.replace(/-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?/g, (m) => sayNumber(m));
+  t = t.replace(/\b[A-Z]{2,6}s?\b/g, (m) => (m === 'SIR' ? 'Sir' : m.replace(/s$/, '').split('').join(' ') + (m.endsWith('s') && m.length > 2 ? "'s" : '')));
+  return t.replace(/\s+([.,!?])/g, '$1').replace(/([.!?])\s*[.]+/g, '$1').replace(/\s+/g, ' ').trim();
+}
+let liveSeq = 0;
+async function speakLive(html, fromIdx = 0) {
+  const V = VC(); if (!V) return false;
+  if (voiceState !== 'ready') { if (voiceState === 'none') voiceSetup(); return false; }
+  const parts = Array.isArray(html) ? html : splitSentences(speakable(html));
+  if (!parts.length) return false;
+  try { if (curAudio) curAudio.pause(); } catch (e) {} curAudio = null;
+  const id = 'a' + ++liveSeq;
+  live = { id, parts: parts.slice(fromIdx), i: 0, t: Date.now() };
+  talking(true);
+  try { await V.speak({ text: live.parts.join(' '), id }); } catch (e) { live = null; talking(false); return false; }
+  return true;
+}
+async function voiceSetup() {
+  const V = VC(); if (!V || voiceState === 'busy') return;
+  voiceState = 'busy';
+  try {
+    if (!voiceListeners) {
+      voiceListeners = true;
+      V.addListener('progress', (e) => { if (e.done) note('My voice is installed, Sir.'); else if (e.pct >= 0) note(`Downloading my voice: ${e.pct}% (once only, about 117 MB)`, 4000); });
+      V.addListener('sentence', (e) => { if (live && e.id === live.id) live.i = e.i; });
+      V.addListener('start', (e) => vlog('start', e));
+      V.addListener('end', (e) => { vlog('end', e); if (live && e.id === live.id) { live = null; talking(false); } });
+      V.addListener('error', (e) => { vlog('error', e); if (live && e.id === live.id) { live = null; talking(false); } });
+    }
+    let s = await V.status();
+    if (!s.installed) { note('Downloading my voice once, about 117 MB. I’ll answer in text until it’s done.', 6000); await V.install({ url: VOICE_URL }); }
+    try { const ex = await getFile('voice/private_extra.txt', 'buf', 30); await V.setExtra({ text: new TextDecoder().decode(ex) }); } catch (e) {}
+    await V.warm();
+    voiceState = 'ready';
+  } catch (e) { voiceState = 'none'; vlog('install-failed', { message: String(e.message || e) }); note('My voice download did not finish. I’ll try again next time you open me.'); }
+}
+let voiceListeners = false;
+function vlog(what, e) { try { sb.from('diag').insert({ v: VERSION, data: { voice: what, ...e } }).then(() => {}, () => {}); } catch (x) {} }
+
 function hush() {
+  if (live) {
+    const left = live.parts.slice(live.i);
+    VC()?.stop().catch(() => {});
+    live = null; talking(false);
+    pending = left.length ? { live: left, at: Date.now() } : null;
+    stoppedAt = Date.now();
+    return true;
+  }
   if (!speaking()) return false;
   const left = queue.slice(qi).filter((k) => !k.startsWith('resume_'));
   try { curAudio.pause(); } catch (e) {}
@@ -60,7 +155,11 @@ function hush() {
 document.addEventListener('pointerdown', () => hush(), true);
 function resumeOrGreet() {
   if (Date.now() - stoppedAt < 800) return; // this same touch just stopped her: stay quiet
-  if (pending && Date.now() - pending.at < 30 * 60000) { const p = pending; playList([...clips('resume'), ...p.list]); return; }
+  if (pending && Date.now() - pending.at < 30 * 60000) {
+    const p = pending;
+    if (p.live) { pending = null; playList(clips('resume')); const wait = () => (speaking() ? setTimeout(wait, 150) : speakLive(p.live)); setTimeout(wait, 300); return; }
+    playList([...clips('resume'), ...p.list]); return;
+  }
   greet(true);
 }
 
@@ -1114,6 +1213,7 @@ async function homeData() {
 }
 async function startHome() {
   earsInit().catch(() => {});
+  voiceSetup();
   await homeData(); hudFill();
   if (BRIEF2?.tick) { const items = BRIEF2.tick.map((k) => `<span class="${k.c}" data-ask="${esc(k.q)}">${esc(k.t)} <b>${esc(k.v)}</b></span>`).join(''); $('tk').innerHTML = items + items; }
   const day = new Date().toLocaleDateString('en-ZA', TZ);
@@ -1185,6 +1285,7 @@ async function ask(q) {
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
   let a; try { a = await answer(q); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
   w.remove(); say2('v', a);
+  speakLive(a).then((ok) => { if (!ok && voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); });
 }
 
 function hudFill() {
@@ -1198,17 +1299,28 @@ function hudFill() {
 $('kpis').addEventListener('click', () => goTo(pageIdx('Dashboard')));
 $('askbar').addEventListener('submit', (e) => { e.preventDefault(); const v = $('askin').value; $('askin').value = ''; ask(v); });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
+let micOn = false, micListen = false;
 $('mic').addEventListener('click', async () => {
   const SP = window.Capacitor?.isPluginAvailable?.('Speech') ? window.Capacitor.Plugins.Speech : null;
-  const m = $('mic'); m.classList.add('on');
+  const m = $('mic');
+  // 2.1.5: a second tap while listening ends it and sends what she heard
+  if (micOn && SP) { SP.stop().catch(() => {}); return; }
+  micOn = true; m.classList.add('on');
   try {
-    if (SP) { const r = await SP.listen(); if (r?.text) ask(r.text); }
+    if (SP) {
+      if (!micListen) { micListen = true; SP.addListener('partial', (e) => { if (micOn) $('askin').value = e.text || ''; }); }
+      await WK()?.pause?.().catch(() => {});
+      $('askin').value = ''; $('askin').placeholder = 'Listening… tap the microphone again when you’re done';
+      const r = await SP.listen();
+      $('askin').placeholder = 'Ask Veronica'; $('askin').value = '';
+      if (r?.text) ask(r.text);
+    }
     else if (window.webkitSpeechRecognition || window.SpeechRecognition) {
       const R = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); R.lang = 'en-ZA';
       await new Promise((ok) => { R.onresult = (e) => ask(e.results[0][0].transcript); R.onend = ok; R.onerror = ok; R.start(); });
     } else { $('askin').focus(); note('Tap the microphone on your keyboard to speak'); }
-  } catch (e) { note('The microphone did not start: ' + (e.message || e)); }
-  m.classList.remove('on');
+  } catch (e) { note('The microphone did not start: ' + (e.message || e)); $('askin').placeholder = 'Ask Veronica'; }
+  micOn = false; m.classList.remove('on');
   WK()?.resume?.().catch(() => {});
 });
 
@@ -1221,7 +1333,8 @@ async function earsInit() {
   $('ears').hidden = false;
   if (!earsReady) { earsReady = true; W.addListener('wake', onWake); }
   const s = await W.status();
-  if (store.getItem('v_ears') === '1' && !s.on) { try { s.on = (await W.start()).on; } catch (e) {} }
+  // 2.1.5: ears are on unless Wanro switched them off himself
+  if (store.getItem('v_ears') !== '0' && !s.on) { try { s.on = (await W.start()).on; store.setItem('v_ears', s.on ? '1' : '0'); } catch (e) {} }
   earsShow(s.on);
   if (s.woke) onWake();
 }
