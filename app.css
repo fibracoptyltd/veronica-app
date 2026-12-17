@@ -25,6 +25,12 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 @media (orientation:landscape){.bootwrap{grid-template-columns:auto minmax(0,1fr);align-items:center;justify-items:start;padding:0 5vw;column-gap:5vw}.ringbox{width:min(90dvh,50vw)}.btext{justify-self:center}}
 .ringbox::before{content:"";position:absolute;inset:-35%;border-radius:50%;background:radial-gradient(circle,#29d6f055 0,#29d6f022 30%,transparent 65%);animation:halo 4s ease-in-out infinite}
 @keyframes halo{50%{opacity:.6;transform:scale(1.05)}}
+.ringbox.vbox{width:min(86vw,calc(100dvh - 300px))}
+.ringbox.vbox::before{display:none}
+@media (orientation:landscape){.ringbox.vbox{width:min(86dvh,48vw)}}
+.vring{position:relative;display:block;width:100%;height:100%;overflow:visible;opacity:0;animation:fade .8s ease-out .2s forwards}
+.vring .cw,.vring .acw{transform-box:view-box;transform-origin:100px 100px;animation:spin 12s linear infinite}
+.vring .acw{animation-direction:reverse}
 .ring{position:relative;width:100%;height:100%;overflow:visible}
 .ring g{transform-box:fill-box;transform-origin:center}
 .in{opacity:0;animation:rin 1.1s cubic-bezier(.2,.8,.2,1) forwards}
