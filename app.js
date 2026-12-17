@@ -120,7 +120,7 @@ async function voiceSetup() {
       voiceListeners = true;
       V.addListener('progress', (e) => { if (e.done) note('My voice is installed, Sir.'); else if (e.pct >= 0) note(`Downloading my voice: ${e.pct}% (once only, about 117 MB)`, 4000); });
       V.addListener('sentence', (e) => { if (live && e.id === live.id) live.i = e.i; });
-      V.addListener('start', (e) => vlog('start', e));
+      V.addListener('start', (e) => { vlog('start', e); if (live && e.id === live.id && live.onStart) { live.onStart(); live.onStart = null; } });
       V.addListener('end', (e) => { vlog('end', { ...e, talk: talkMode }); if (live && e.id === live.id) { live = null; talking(false); convoNext(); } });
       V.addListener('error', (e) => { vlog('error', e); if (live && e.id === live.id) { live = null; talking(false); } });
     }
@@ -136,7 +136,7 @@ function vlog(what, e) { try { sb.from('diag').insert({ v: VERSION, data: { voic
 
 function hush() {
   if (live) {
-    vlog('hush', { talk: talkMode });
+    vlog('hush', { talk: talkMode }); if (live.onStart) { live.onStart(); live.onStart = null; }
     convo = false;
     const left = live.parts.slice(live.i);
     VC()?.stop().catch(() => {});
@@ -1244,6 +1244,8 @@ async function answer(q, spoken) {
   for (const [w, pg] of [['dashboard', 'Dashboard'], ['resource', 'Resource'], ['suggestion', 'Suggestions'], ['project', 'Projects'], ['health', 'Health'], ['map', 'Map']])
     if (short && new RegExp('\\b(open|show|go to)\\b.*' + w).test(s)) { goTo(pageIdx(pg)); return `Opening ${pg}.`; }
   // 2.1.5: anything spoken, or any real question, goes to her brain with the field data. The quick fixed answers are for short typed look-ups.
+  // 2.1.16: a spoken hello gets a short hello straight back, not a long brain answer
+  if (spoken && s.split(/\s+/).length <= 4 && /^(hey veronica |hello veronica |hi veronica )?(hi|hello|hey|morning|good (morning|afternoon|evening))\b/.test(s)) return 'Hello, Sir. What can I do for you?';
   if (spoken || !short) return brain(q);
   if (/\b(watch|deadline|dates?|alerts?|expir)/.test(s) && BRIEF2?.watch) return 'Your watch dates:\n' + BRIEF2.watch.map((w) => `\u2022 ${esc(w.t)}: ${fmtD(w.d)}, ${daysTo(w.d) >= 0 ? 'in ' + daysTo(w.d) + ' days' : 'passed'}`).join('\n');
   const kind = /solar|pv/.test(s) ? 'solar' : /wind/.test(s) ? 'wind' : /batter|bess|storage/.test(s) ? 'bess' : null;
@@ -1323,10 +1325,12 @@ async function ask(q, spoken) {
   vlog('asked', { text: q.slice(0, 300), spoken: !!spoken }); // the words only, never audio, so Claude can follow his tests
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
   let a; try { a = await answer(q, spoken); } catch (e) { a = 'Something went wrong while I looked that up: ' + esc(e.message || e); }
-  w.remove(); say2('v', a);
-  // 2.1.6: typed question gets a quiet text answer; spoken question gets her voice straight back
-  if (!spoken) return;
+  if (!spoken) { w.remove(); say2('v', a); return; }
+  // 2.1.16: spoken answers show their text when her voice starts, so text and voice arrive together
+  for (let i = 0; i < 60 && voiceState !== 'ready'; i++) { if (voiceState === 'none') voiceSetup(); await new Promise((r) => setTimeout(r, 500)); }
+  let shown = false; const show = () => { if (!shown) { shown = true; w.remove(); say2('v', a); } };
   const ok = await speakLive(a);
+  if (ok && live) { live.onStart = show; setTimeout(show, 25000); } else show();
   if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; convoNext(); }
 }
 // 2.1.7: Wanro wants her to answer only when he says her name, so she no longer listens again by herself after an answer.
