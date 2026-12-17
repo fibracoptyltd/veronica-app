@@ -928,7 +928,31 @@ $('sheet').addEventListener('click', (e) => {
    DFFE REEA gives the EIA and EA stages. The programme register (pipeline.json) gives award, build and operational.
    Note: operational covers only the programme projects in the register, not every plant ever built. */
 const DGRP = [['Wind', '#b48cff'], ['Solar', '#ffd84d'], ['Battery', '#3ddc84'], ['Wind and solar', '#ff9adf'], ['Other', '#7fa3b0']];
-const STG = [[1, 'EIA', 'EIA application'], [2, 'EA', 'Environmental approval'], [3, 'Award', 'Bid, preferred bidder or development'], [4, 'Build', 'Financial close and construction'], [5, 'Live', 'Operational'], [6, 'Stop', 'Refused, withdrawn, lapsed or not closed']];
+// 2.1.19: plain stage names and what each one means (Wanro, 17 Dec 2026). [number, button, heading, meaning, short button for the phone]
+const STG = [
+  [1, 'EIA', 'Applied, EIA in process', 'EIA: an environmental study is lodged with DFFE and not decided yet. The earliest stage.', 'EIA'],
+  [2, 'EA', 'Approved, EA granted', 'EA: DFFE granted environmental approval. No bid win or power buyer yet.', 'EA'],
+  [3, 'Awarded', 'Awarded, not built yet', 'Awarded: won a government bid round or signed a private power buyer. Not funded or built yet.', 'Award'],
+  [4, 'Construction', 'Under construction', 'Construction: funding is closed and the plant is being built now.', 'Constr.'],
+  [5, 'Operational', 'Operational', 'Operational: built and producing power.', 'Running'],
+  [6, 'Stopped', 'Stopped', 'Stopped: refused, withdrawn, approval lapsed, or the bid award fell away.', 'Stopped']];
+const STG_ALL = 'All stages. Tap a stage to see what it means. Nearest first, tap a project to see it on the map.';
+/* Programme names in plain words */
+function progText(p) {
+  const s = String(p || '').trim(), bw = (s.match(/BW\s?([\d.]+)/i) || [])[1];
+  if (/^REIPPPP/i.test(s)) return `Government renewables round${bw ? ' ' + bw : ''}`;
+  if (/^BESIPPPP/i.test(s)) return `Government battery round${bw ? ' ' + bw : ''}`;
+  if (/^RMIPPPP/i.test(s)) return 'Government emergency power round';
+  if (/^(GAS|Gas IPP|GIPPPP)/i.test(s)) return 'Government gas round';
+  if (/wheeling/i.test(s)) return 'Private, sells power to a business over the grid';
+  if (/^Private/i.test(s)) return 'Private project';
+  if (/^Eskom/i.test(s)) return 'Eskom';
+  return s;
+}
+function statusText(s) {
+  return ({ 'COD': 'operating', 'Partial COD': 'partly operating', 'Preferred bidder': 'won its bid', 'Bid submitted': 'bid submitted', 'Development': 'in development',
+    'Commercial close': 'contracts signed', 'Financial close': 'funded, being built', 'Construction': 'being built', 'Not closed': 'award fell away', 'UNVERIFIED': 'status not confirmed' })[s] || s;
+}
 let dloc = null, dall = null, dsel = store.getItem('v_dgrp') || 'All', dstg = +(store.getItem('v_dstg') || 0);
 const stageOf = (s) => (s === 'In process' ? 1 : s === 'Approved' ? 2 : 6);
 function kmDeg(la1, lo1, la2, lo2) {
@@ -939,7 +963,11 @@ function kmDeg(la1, lo1, la2, lo2) {
 async function dashFor(lat, lon) {
   dloc = { lat, lon };
   $('dloc').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}, all of South Africa. Loading`;
-  const [{ data: r, error }, all, pipe] = await Promise.all([sb.rpc('site_report', { lat, lon, radius_km: 1 }), sb.rpc('dffe_all', { lat, lon }), getFile('pipeline.json', 'json', 1).catch(() => [])]);
+  let [{ data: r, error }, all, pipe, ops] = await Promise.all([sb.rpc('site_report', { lat, lon, radius_km: 1 }), sb.rpc('dffe_all', { lat, lon }), getFile('pipeline.json', 'json', 1).catch(() => []), getFile('operational.json', 'json', 1).catch(() => [])]);
+  // 2.1.19: every plant already operating in South Africa (bid rounds 1 to 4, Eskom and the rest), unless the register already has it
+  const nk = (s) => String(s).toLowerCase().replace(/\(.*?\)|\b(wind|solar|pv|farm|energy|facility|project|wef|sef|park|power|plant|the)\b|[^a-z0-9]/g, '');
+  const have = new Set((pipe || []).map((p) => nk(p.title)));
+  pipe = (pipe || []).concat((ops || []).filter((o) => !have.has(nk(o.title))));
   if (error || all.error) { $('dloc').textContent = 'Could not reach the database. ' + (error || all.error).message; return; }
   dall = (all.data || []).map((p) => ({ ...p, stage: stageOf(p.status), src: 'dffe' }))
     .concat((pipe || []).map((p, i) => { const [km, deg] = p.lat == null ? [null, 0] : kmDeg(lat, lon, p.lat, p.lon); return { ...p, id: 'p' + i, km, deg, src: 'prog' }; }));
@@ -955,13 +983,14 @@ function drawDash() {
   const cnt = {}; dall.forEach((p) => { cnt[p.grp] = (cnt[p.grp] || 0) + 1; });
   const sc = {}; T.forEach((p) => { sc[p.stage] = (sc[p.stage] || 0) + 1; });
   $('dchips').innerHTML = `<button type="button" data-g="All" aria-pressed="${dsel === 'All'}">All ${dall.length}</button>` + DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<button type="button" data-g="${k}" style="--c:${c}" aria-pressed="${dsel === k}"><i></i>${k === 'Wind and solar' ? 'Hybrid' : k} ${cnt[k]}</button>`).join('');
-  $('dstage').innerHTML = `<button type="button" data-s="0" aria-pressed="${dstg === 0}">All<br>${T.length}</button>` + STG.map(([n, k]) => `<button type="button" data-s="${n}" aria-pressed="${dstg === n}">${k}<br>${sc[n] || 0}</button>`).join('');
+  $('dstage').innerHTML = `<button type="button" data-s="0" aria-pressed="${dstg === 0}">All<br>${T.length}</button>` + STG.map(([n, k, , , sh]) => `<button type="button" data-s="${n}" aria-pressed="${dstg === n}"><span class="lg">${k}</span><span class="sh">${sh}</span><br>${sc[n] || 0}</button>`).join('');
+  $('dhint').textContent = dstg ? STG[dstg - 1][3] : STG_ALL;
   $('sbar').innerHTML = DGRP.filter(([k]) => cnt[k]).map(([k, c]) => `<i style="width:${(100 * cnt[k]) / dall.length}%;background:${c}"></i>`).join('');
   const L = dstg ? T.filter((p) => p.stage === dstg) : T;
   const mw = L.reduce((a, p) => a + (p.stage >= 2 && p.stage <= 5 ? +p.mw || 0 : 0), 0);
   $('dk').innerHTML = ($('dk').dataset.g || '') + `<div><b>${n0(L.length)}</b><span>Projects in this view</span></div><div><b>${n0(mw)}</b><span>MW approved or further</span></div><div><b>${n0(L.filter((p) => p.stage === 1).length)}</b><span>Still in EIA</span></div>`;
   const col = Object.fromEntries(DGRP);
-  const row = (p) => `<button type="button" ${p.src === 'prog' ? `data-pi="${p.id}"` : `data-ri="${p.id}"`} data-ll="${p.lat},${p.lon}" style="--c:${col[p.grp]}"><b>${esc(p.src === 'prog' ? p.title : shortTitle(p.title))}</b><em>${p.km == null ? 'place<br>unknown' : n0(p.km) + ' km ' + compass(p.deg)}</em><span>${ladder(p.stage)}${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.src === 'prog' ? p.programme + ', ' + p.status : p.status)}</span></button>`;
+  const row = (p) => `<button type="button" ${p.src === 'prog' ? `data-pi="${p.id}"` : `data-ri="${p.id}"`} data-ll="${p.lat},${p.lon}" style="--c:${col[p.grp]}"><b>${esc(p.src === 'prog' ? p.title : shortTitle(p.title))}</b><em>${p.km == null ? 'place<br>unknown' : n0(p.km) + ' km ' + compass(p.deg)}</em><span>${ladder(p.stage)}${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'MW not stated'}, ${esc(p.src === 'prog' ? progText(p.programme) + ', ' + statusText(p.status) + (p.cod && p.stage === 5 ? ' since ' + p.cod : '') : p.status)}</span></button>`;
   const order = (A) => A.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9)).map(row).join('');
   const html = (dstg ? [STG[dstg - 1]] : STG).map(([n, , name]) => { const S = L.filter((p) => p.stage === n); return S.length ? `<h4 class="stg">${n === 6 ? '' : n + '. '}${name}<small>${S.length}</small></h4>` + order(S) : ''; }).join('');
   const nr = $('near'); nr.innerHTML = html || '<p class="note">No projects in this group.</p>'; nr.scrollTop = 0;

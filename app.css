@@ -437,3 +437,6 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
   .page,.page.wide{flex-basis:100%;padding-left:60px;padding-right:60px}
   .page:not(.wide)>*{width:100%;max-width:1180px;align-self:center}
 }
+/* 2.1.19: full stage names, shorter ones on a phone */
+.dstage .sh{display:none}
+@media (max-width:600px){.dstage .lg{display:none}.dstage .sh{display:inline}}
