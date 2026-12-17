@@ -1353,7 +1353,7 @@ function hudFill() {
 $('kpis').addEventListener('click', () => goTo(pageIdx('Dashboard')));
 $('askbar').addEventListener('submit', (e) => { e.preventDefault(); const v = $('askin').value; $('askin').value = ''; ask(v); });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
-let micOn = false, micListen = false;
+let micOn = false, micListen = false, heardWords = 0;
 $('mic').addEventListener('click', async () => {
   const SP = window.Capacitor?.isPluginAvailable?.('Speech') ? window.Capacitor.Plugins.Speech : null;
   const m = $('mic');
@@ -1364,7 +1364,13 @@ $('mic').addEventListener('click', async () => {
     if (SP) {
       if (!micListen) {
         micListen = true;
-        SP.addListener('partial', (e) => { if (micOn) $('askin').value = e.text || ''; });
+        SP.addListener('partial', (e) => {
+          if (!micOn) return;
+          $('askin').value = e.text || '';
+          // one flicker of the yellow core for every new word the phone picks up
+          const n = (e.text || '').trim().split(/\s+/).filter(Boolean).length;
+          if (n > heardWords) { heardWords = n; const h = $('hud'); h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash'); }
+        });
         // 2.1.12: her core turns mustard yellow while the phone hears him, and pulses with his voice
         SP.addListener('state', (e) => {
           if (e.listening === true) hearing(true);
@@ -1388,7 +1394,7 @@ $('mic').addEventListener('click', async () => {
   micOn = false; m.classList.remove('on'); hearing(false);
   WK()?.resume?.().catch(() => {});
 });
-function hearing(on) { $('hud').classList.toggle('hear', !!on); if (!on) $('hud').style.setProperty('--lv', '0'); }
+function hearing(on) { if (on && !$('hud').classList.contains('hear')) heardWords = 0; $('hud').classList.toggle('hear', !!on); if (!on) $('hud').style.setProperty('--lv', '0'); }
 
 /* ---------------- Wake words (2.0.5): "Hello Veronica" and friends, heard offline on the phone ---------------- */
 const WK = () => (window.Capacitor?.isPluginAvailable?.('Wake') ? window.Capacitor.Plugins.Wake : null);

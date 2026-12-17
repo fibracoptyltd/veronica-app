@@ -408,7 +408,10 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 #pHome .msgs{scrollbar-width:none;-webkit-mask:linear-gradient(transparent,#000 16px);mask:linear-gradient(transparent,#000 16px)}
 #pHome .msgs::-webkit-scrollbar{display:none}
 
-/* 2.1.12: while the phone hears Wanro, her whole core turns mustard yellow and pulses with his voice (--lv, 0 to 1). */
-#hud .rings,#hud .core{transition:filter .25s ease,transform .12s ease}
-#hud.hear .rings{filter:sepia(1) saturate(5) hue-rotate(-16deg) brightness(calc(.88 + var(--lv,0) * .45)) drop-shadow(0 0 5px #d49a00cc)}
-#hud.hear .core{filter:sepia(1) saturate(5) hue-rotate(-16deg) brightness(calc(.88 + var(--lv,0) * .45)) drop-shadow(0 0 8px #d49a00) drop-shadow(0 0 22px #d49a0088);transform:scale(calc(1 + var(--lv,0) * .07))}
+/* 2.1.12: while the phone hears Wanro, only the core (the sun and its three rings, the part he circled) turns mustard yellow.
+   Its glow keeps the same size as the blue glow (6 px and 20 px), and it brightens a little with his voice (--lv, 0 to 1).
+   Everything outside it stays blue. */
+#hud .core{transition:filter .25s ease}
+#hud.hear .core{filter:sepia(1) saturate(5) hue-rotate(-16deg) brightness(calc(.9 + var(--lv,0) * .4)) drop-shadow(0 0 6px #d49a00) drop-shadow(0 0 20px #d49a0088)}/* One flicker per word: shiny, less shiny, shiny. */
+@keyframes wordflash{0%{opacity:1}35%{opacity:.45}100%{opacity:1}}
+#hud.hear.flash .core{animation:wordflash .26s ease-out}
