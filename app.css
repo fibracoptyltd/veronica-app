@@ -423,3 +423,17 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 /* 2.1.14: talk button, a back and forth spoken conversation like the Claude app. Mustard while the conversation is on. */
 .askbar .talk{background:#d49a00;border-color:#d49a00;color:#03121a;box-shadow:0 0 12px #d49a0066}
 .askbar .talk.on{background:#ffc93c;border-color:#ffc93c;animation:breathe 1.2s infinite;box-shadow:0 0 18px #ffc93c}
+/* 2.1.18 PC (mouse) only. The phone layout is untouched because a phone has no mouse pointer. */
+.pcarr{display:none}
+@media (hover:hover) and (pointer:fine){
+  .pcarr{display:flex;align-items:center;justify-content:center;position:fixed;top:50%;transform:translateY(-50%);z-index:60;width:44px;height:96px;padding:0 0 4px;border-radius:22px;border:1px solid var(--glow);background:#03121acc;color:var(--glow);font-size:40px;line-height:1;cursor:pointer;box-shadow:0 0 14px #29d6f055;text-shadow:0 0 8px var(--glow);transition:background .15s,box-shadow .15s,opacity .15s}
+  .pcarr.prev{left:6px}.pcarr.next{right:6px}
+  .pcarr:hover{background:#0a2a36ee;box-shadow:0 0 22px #29d6f099}
+  .pcarr:disabled{opacity:.25;cursor:default;box-shadow:none}
+  .edge{display:none}
+}
+/* Wide landscape PC screen: one whole page at a time, clear of the arrows, with the content centred at a readable width. */
+@media (hover:hover) and (pointer:fine) and (orientation:landscape) and (min-width:900px){
+  .page,.page.wide{flex-basis:100%;padding-left:60px;padding-right:60px}
+  .page:not(.wide)>*{width:100%;max-width:1180px;align-self:center}
+}

@@ -443,6 +443,7 @@ function goTo(i, instant) {
 }
 function mark() {
   $('nav').querySelectorAll('.pg').forEach((b, i) => b.setAttribute('aria-current', i === cur));
+  document.querySelectorAll('.pcarr').forEach((b) => { b.disabled = b.dataset.dir === '1' ? cur >= pages.length - 1 : cur <= 0; });
   const n = pages[cur].dataset.name;
   $('pgname').textContent = `${pages[cur].dataset.title || n}  ·  ${cur + 1} of ${pages.length}`;
   if (n === 'Map' || pages[cur + 1]?.dataset.name === 'Map' && innerWidth >= 900) ensureMap();
@@ -471,7 +472,24 @@ $('nav').addEventListener('click', (e) => {
 let sx = null;
 $('nav').addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
 $('nav').addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 40) goTo(cur + (dx < 0 ? 1 : -1)); sx = null; });
-document.addEventListener('keydown', (e) => { if (e.target.matches('input') || !$('login').classList.contains('gone')) return; if (e.key === 'ArrowRight') goTo(cur + 1); if (e.key === 'ArrowLeft') goTo(cur - 1); });
+/* 2.1.18 PC: arrow keys and Page Up / Page Down always change page, also on the maps (the maps keep mouse drag and their + and - buttons).
+   Caught first, so a map never takes the arrow keys. */
+window.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable="true"]') || !$('login').classList.contains('gone')) return;
+  const d = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
+  if (!d) return;
+  e.preventDefault(); e.stopPropagation(); goTo(cur + d);
+}, true);
+/* 2.1.18 PC: clear page arrows on the left and right screen edges. Shown only with a mouse, so the phone stays as it is. */
+['-1', '1'].forEach((d) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'pcarr ' + (d === '1' ? 'next' : 'prev'); b.dataset.dir = d;
+  b.setAttribute('aria-label', d === '1' ? 'Next page' : 'Previous page'); b.innerHTML = d === '1' ? '&#8250;' : '&#8249;';
+  ['pointerdown', 'mousedown', 'wheel', 'dblclick'].forEach((t) => b.addEventListener(t, (e) => e.stopPropagation()));
+  b.addEventListener('click', (e) => { e.stopPropagation(); goTo(cur + +d); });
+  b.disabled = d === '1' ? cur >= pages.length - 1 : cur <= 0;
+  document.body.appendChild(b);
+});
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) goTo(pageIdx(b.dataset.go)); });
 const BRIEF = { Veronica: 'b_home', Map: 'b_map', Dashboard: 'b_dash', Projects: 'b_proj', Resource: 'b_map', Suggestions: 'b_map', Health: 'b_health' };
 $('brief').addEventListener('click', () => play(BRIEF[pages[cur].dataset.name]));
