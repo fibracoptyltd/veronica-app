@@ -121,7 +121,7 @@ async function voiceSetup() {
       V.addListener('progress', (e) => { if (e.done) note('My voice is installed, Sir.'); else if (e.pct >= 0) note(`Downloading my voice: ${e.pct}% (once only, about 117 MB)`, 4000); });
       V.addListener('sentence', (e) => { if (live && e.id === live.id) live.i = e.i; });
       V.addListener('start', (e) => vlog('start', e));
-      V.addListener('end', (e) => { vlog('end', e); if (live && e.id === live.id) { live = null; talking(false); convoNext(); } });
+      V.addListener('end', (e) => { vlog('end', { ...e, talk: talkMode }); if (live && e.id === live.id) { live = null; talking(false); convoNext(); } });
       V.addListener('error', (e) => { vlog('error', e); if (live && e.id === live.id) { live = null; talking(false); } });
     }
     let s = await V.status();
@@ -136,6 +136,7 @@ function vlog(what, e) { try { sb.from('diag').insert({ v: VERSION, data: { voic
 
 function hush() {
   if (live) {
+    vlog('hush', { talk: talkMode });
     convo = false;
     const left = live.parts.slice(live.i);
     VC()?.stop().catch(() => {});
@@ -1268,6 +1269,7 @@ async function answer(q, spoken) {
 }
 /* 2.1.5: what the brain knows about where Wanro is. A site check from the last 30 minutes is used as it is.
    Otherwise she quietly takes a fresh GPS fix and runs the same site report as NPFS-CL, without leaving the page. */
+let ctxCache = null;
 async function fieldContext() {
   const pack = (c, fresh) => {
     const o = { where: fresh ? 'where Wanro is standing now' : `site checked ${Math.round((Date.now() - c.at) / 60000)} minutes ago (${c.title || ''})`,
@@ -1279,13 +1281,15 @@ async function fieldContext() {
   };
   const c = lastCheck();
   if (c && c.rep && Date.now() - (c.at || 0) < 30 * 60000) return pack(c, false);
+  if (ctxCache && Date.now() - ctxCache.at < 10 * 60000) return ctxCache.s; // 2.1.15: one site look-up per 10 minutes
   try {
-    const p = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 8000, maximumAge: 120000 }) : no());
+    const p = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: false, timeout: 4000, maximumAge: 600000 }) : no());
     const lat = +p.coords.latitude.toFixed(5), lon = +p.coords.longitude.toFixed(5);
     const [rep, res, queue] = await Promise.all([
-      withTO(sb.rpc('site_report', { lat, lon, radius_km: 25 }), 12000).then((r) => r.data).catch(() => null),
+      withTO(sb.rpc('site_report', { lat, lon, radius_km: 25 }), 6000).then((r) => r.data).catch(() => null),
       resourceAt(lat, lon).catch(() => null), queueAt(lat, lon).catch(() => null)]);
-    return pack({ lat, lon, acc: Math.round(p.coords.accuracy), at: Date.now(), rep, wind: res?.wind, solar: res?.solar, queue }, true);
+    const s = pack({ lat, lon, acc: Math.round(p.coords.accuracy), at: Date.now(), rep, wind: res?.wind, solar: res?.solar, queue }, true);
+    ctxCache = { s, at: Date.now() }; return s;
   } catch (e) {
     return c ? pack(c, false) : '';
   }
@@ -1295,9 +1299,10 @@ async function brain(q) {
   if (!navigator.onLine) return "I need signal to think that one through, Sir. Ask me again when you have a connection.";
   const strip = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const history = chatLog().slice(-9, -1).map(([w, h]) => ({ role: w === 'me' ? 'user' : 'assistant', content: strip(h) })).filter((m) => m.content);
-  const context = await fieldContext();
+  const t0 = Date.now(), context = await fieldContext(), t1 = Date.now();
   try {
     const { data, error } = await withTO(sb.functions.invoke('brain', { body: { q, history, context } }), 60000);
+    vlog('brain', { ctx_ms: t1 - t0, brain_ms: Date.now() - t1, ok: !error && !!data?.answer }); // 2.1.15: where the waiting goes
     if (error) throw error;
     if (data?.answer) return esc(data.answer);
     if (data?.error === 'nokey') return "My brain isn't connected yet, Sir. The Claude key still has to be saved in Supabase.";
