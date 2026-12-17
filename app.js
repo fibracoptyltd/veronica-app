@@ -142,6 +142,7 @@ function hush() {
     live = null; talking(false);
     pending = left.length ? { live: left, at: Date.now() } : null;
     stoppedAt = Date.now();
+    if (talkMode) { pending = null; convoNext(); } // in a conversation, a touch while she talks lets him cut in
     return true;
   }
   if (!speaking()) return false;
@@ -1312,7 +1313,7 @@ async function brain(q) {
 let convo = false;
 async function ask(q, spoken) {
   q = (q || '').trim(); if (!q) { convo = false; return; }
-  if (spoken && /^(thanks?|thank you|that'?s all|stop|bye|goodbye|cheers)\b.{0,20}$/i.test(q)) { convo = false; say2('me', esc(q)); say2('v', 'Any time, Sir.'); return; }
+  if (spoken && /^(thanks?|thank you|that'?s all|stop|bye|goodbye|cheers)\b.{0,20}$/i.test(q)) { convo = false; endTalk(); say2('me', esc(q)); say2('v', 'Any time, Sir.'); speakLive('Any time, Sir.'); return; }
   convo = !!spoken;
   vlog('asked', { text: q.slice(0, 300), spoken: !!spoken }); // the words only, never audio, so Claude can follow his tests
   say2('me', esc(q)); const w = say2('v', '', false); w.classList.add('wait');
@@ -1321,10 +1322,19 @@ async function ask(q, spoken) {
   // 2.1.6: typed question gets a quiet text answer; spoken question gets her voice straight back
   if (!spoken) return;
   const ok = await speakLive(a);
-  if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; }
+  if (!ok) { if (voiceState === 'busy') note('My voice is still downloading, Sir. I’ll speak as soon as it’s ready.'); convo = false; convoNext(); }
 }
 // 2.1.7: Wanro wants her to answer only when he says her name, so she no longer listens again by herself after an answer.
-function convoNext() { return; if (convo && !micOn && Date.now() - stoppedAt > 1500) setTimeout(() => { if (convo && !live && !micOn) $('mic').click(); }, 400); }
+// 2.1.14: talk button. While it is on, she listens again by herself after every answer, like the Claude app.
+// It ends when he taps the talk button, says "thanks" or "that's all", or says nothing for 7 seconds.
+let talkMode = false;
+function convoNext() { if (talkMode && !micOn) setTimeout(() => { if (talkMode && !live && !micOn) $('mic').click(); }, 300); }
+function endTalk(msg) { talkMode = false; $('talk').classList.remove('on'); if (msg) say2('v', msg, false); }
+$('talk').addEventListener('click', () => {
+  if (talkMode) { endTalk(); if (micOn) window.Capacitor?.Plugins?.Speech?.stop?.().catch(() => {}); return; }
+  talkMode = true; $('talk').classList.add('on'); vlog('talk', { on: true });
+  if (!micOn) $('mic').click();
+});
 
 /* National spare, counted properly (fault 2, 17 Dec 2026). Substations in one local area share the local limit,
    and local areas in one supply area share the supply limit, so a plain sum counts the same megawatts many times.
@@ -1351,7 +1361,12 @@ function hudFill() {
   if (top) $('hTop').textContent = top.properties.title.replace('Solar 1, ', '') + ' ' + top.properties.score;
 }
 $('kpis').addEventListener('click', () => goTo(pageIdx('Dashboard')));
-$('askbar').addEventListener('submit', (e) => { e.preventDefault(); const v = $('askin').value; $('askin').value = ''; ask(v); });
+$('askbar').addEventListener('submit', (e) => {
+  e.preventDefault();
+  // 2.1.14: pressing send while she is listening ends the listening and she answers out loud
+  if (micOn) { window.Capacitor?.Plugins?.Speech?.stop?.().catch(() => {}); return; }
+  const v = $('askin').value; $('askin').value = ''; ask(v);
+});
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
 let micOn = false, micListen = false, heardWords = 0;
 $('mic').addEventListener('click', async () => {
@@ -1384,7 +1399,7 @@ $('mic').addEventListener('click', async () => {
       $('askin').value = ''; $('askin').placeholder = 'Listening… tap the microphone again when you’re done';
       const r = await SP.listen();
       $('askin').placeholder = 'Ask Veronica'; $('askin').value = '';
-      if (r?.text) ask(r.text, true); else convo = false;
+      if (r?.text) ask(r.text, true); else { convo = false; if (talkMode) endTalk('I’ll be here when you need me, Sir.'); }
     }
     else if (window.webkitSpeechRecognition || window.SpeechRecognition) {
       const R = new (window.SpeechRecognition || window.webkitSpeechRecognition)(); R.lang = 'en-ZA';

@@ -287,7 +287,7 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .askbar{display:flex;gap:6px;align-items:center;flex:none}
 .askbar input{flex:1;min-width:0;height:44px;border-radius:22px;border:1px solid var(--line);background:#02080e;color:var(--ink);padding:0 14px;font-size:15px}
 .askbar input:focus{outline:none;border-color:var(--glow);box-shadow:0 0 10px #29d6f055}
-.askbar .mic,.askbar .send{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--glow);background:transparent;color:var(--neon);display:grid;place-items:center;cursor:pointer;font-size:18px;padding:0}
+.askbar .mic,.askbar .send,.askbar .talk{flex:none;width:44px;height:44px;border-radius:50%;border:1px solid var(--glow);background:transparent;color:var(--neon);display:grid;place-items:center;cursor:pointer;font-size:18px;padding:0}
 .askbar .mic{background:radial-gradient(circle,#29d6f033,transparent 70%);box-shadow:0 0 12px #29d6f055}
 .askbar .mic.on{background:var(--glow);color:#03121a;animation:breathe .8s infinite}
 #pHome .kpis{gap:6px}#pHome .kpi{padding:5px 2px}#pHome .kpi b{font-size:22px}#pHome .kpi span{font-size:10.5px}
@@ -419,3 +419,7 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .core.lc svg{width:100%;height:100%;display:block;overflow:visible}
 .core.lc .lspin{transform-box:view-box;transform-origin:100px 100px;animation:spin 18s linear infinite}
 .core.lc.talk .lspin{animation-duration:4s}
+
+/* 2.1.14: talk button, a back and forth spoken conversation like the Claude app. Mustard while the conversation is on. */
+.askbar .talk{background:#d49a00;border-color:#d49a00;color:#03121a;box-shadow:0 0 12px #d49a0066}
+.askbar .talk.on{background:#ffc93c;border-color:#ffc93c;animation:breathe 1.2s infinite;box-shadow:0 0 18px #ffc93c}
