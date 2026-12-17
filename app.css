@@ -407,3 +407,8 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 /* The chat had a stray vertical line on the right and a message box cut off at the top: no scrollbar, and old messages fade out at the top edge. */
 #pHome .msgs{scrollbar-width:none;-webkit-mask:linear-gradient(transparent,#000 16px);mask:linear-gradient(transparent,#000 16px)}
 #pHome .msgs::-webkit-scrollbar{display:none}
+
+/* 2.1.12: while the phone hears Wanro, her whole core turns mustard yellow and pulses with his voice (--lv, 0 to 1). */
+#hud .rings,#hud .core{transition:filter .25s ease,transform .12s ease}
+#hud.hear .rings{filter:sepia(1) saturate(5) hue-rotate(-16deg) brightness(calc(.88 + var(--lv,0) * .45)) drop-shadow(0 0 5px #d49a00cc)}
+#hud.hear .core{filter:sepia(1) saturate(5) hue-rotate(-16deg) brightness(calc(.88 + var(--lv,0) * .45)) drop-shadow(0 0 8px #d49a00) drop-shadow(0 0 22px #d49a0088);transform:scale(calc(1 + var(--lv,0) * .07))}

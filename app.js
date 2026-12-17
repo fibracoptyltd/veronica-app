@@ -1362,7 +1362,18 @@ $('mic').addEventListener('click', async () => {
   micOn = true; m.classList.add('on');
   try {
     if (SP) {
-      if (!micListen) { micListen = true; SP.addListener('partial', (e) => { if (micOn) $('askin').value = e.text || ''; }); }
+      if (!micListen) {
+        micListen = true;
+        SP.addListener('partial', (e) => { if (micOn) $('askin').value = e.text || ''; });
+        // 2.1.12: her core turns mustard yellow while the phone hears him, and pulses with his voice
+        SP.addListener('state', (e) => {
+          if (e.listening === true) hearing(true);
+          if (e.listening === false) hearing(false);
+          if (e.ready_ms != null || e.first_words_ms != null) vlog('mic', e);
+        });
+        SP.addListener('level', (e) => { if (micOn) $('hud').style.setProperty('--lv', (+e.v || 0).toFixed(2)); });
+      }
+      hearing(true);
       await WK()?.pause?.().catch(() => {});
       $('askin').value = ''; $('askin').placeholder = 'Listening… tap the microphone again when you’re done';
       const r = await SP.listen();
@@ -1374,9 +1385,10 @@ $('mic').addEventListener('click', async () => {
       await new Promise((ok) => { R.onresult = (e) => ask(e.results[0][0].transcript); R.onend = ok; R.onerror = ok; R.start(); });
     } else { $('askin').focus(); note('Tap the microphone on your keyboard to speak'); }
   } catch (e) { note('The microphone did not start: ' + (e.message || e)); $('askin').placeholder = 'Ask Veronica'; }
-  micOn = false; m.classList.remove('on');
+  micOn = false; m.classList.remove('on'); hearing(false);
   WK()?.resume?.().catch(() => {});
 });
+function hearing(on) { $('hud').classList.toggle('hear', !!on); if (!on) $('hud').style.setProperty('--lv', '0'); }
 
 /* ---------------- Wake words (2.0.5): "Hello Veronica" and friends, heard offline on the phone ---------------- */
 const WK = () => (window.Capacitor?.isPluginAvailable?.('Wake') ? window.Capacitor.Plugins.Wake : null);
@@ -1396,7 +1408,8 @@ async function onWake() {
   goTo(0);
   try { const st = await WK()?.status?.(); vlog('wake', { heard: st?.heard || '' }); } catch (e) {}
   say2('v', 'Yes, Sir. I\u2019m listening.', false);
-  setTimeout(() => $('mic').click(), 700);
+  hearing(true); // yellow straight away, so he knows she caught her name
+  setTimeout(() => $('mic').click(), 150);
 }
 $('ears').addEventListener('click', async (e) => {
   e.stopPropagation();
