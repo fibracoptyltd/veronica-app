@@ -511,7 +511,7 @@ $('today').textContent = new Date().toLocaleDateString('en-ZA', { ...TZ, weekday
 function renderKpis() {
   const c = lastCheck();
   const k = c ? [[n1(c.wind[150]?.avg), 'Wind 150 m, m/s'], [n0(c.solar?.PVOUT), 'Solar kWh per kWp'], [c.rep?.dx_subs?.[0] ? n0(c.rep.dx_subs[0].km) : 'n/a', 'Grid km, Dx 66 kV+'], [c.rep?.dffe ? c.rep.dffe.count : 'n/a', 'DFFE apps 25 km']]
-    : [['?', 'Wind'], ['?', 'Solar'], ['?', 'Nearest grid'], ['?', 'DFFE apps']];
+    : [['Tap', 'NPFS-CL for wind'], ['Tap', 'NPFS-CL for solar'], ['Tap', 'NPFS-CL for grid'], ['Tap', 'NPFS-CL for DFFE']];
   const hot = c && c.rep?.gcca && spare(c.rep.gcca) === 0 ? 2 : -1;
   $('kpis').innerHTML = k.map(([v, t], i) => `<div class="kpi${i === hot ? ' hot' : ''}"><b>${esc(v)}</b><span>${esc(t)}</span></div>`).join('');
   $('reply').textContent = c ? `Last check: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}, ${placeText(c.rep) || 'place unknown'}, ${new Date(c.at).toLocaleString('en-ZA', { ...TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.` : 'No study yet. Tap NPFS-CL for where you stand, or tap any spot on the map and then NPFS-MP.';
@@ -782,7 +782,7 @@ function onMapClick(e, m = map, el = pop, fallback = true) {
 }
 function gccaText(p) {
   if (p.spare_mw == null || p.spare_mw === 'null') return 'No capacity row in the GCCA 2025 table for this zone.';
-  const q = p.pressure != null && p.pressure !== 'null' ? `\nQueue: ${n0(p.queue_mw)} MW of approved DFFE projects, ${(+p.pressure).toFixed(1)} times the spare capacity` : '';
+  const q = p.pressure != null && p.pressure !== 'null' ? `\nQueue: ${n0(p.queue_mw)} MW of approved DFFE projects, ${(+p.pressure).toFixed(1)} times the spare capacity. Realistic share for a new project: about ${n0(+p.spare_mw / (1 + Math.max(0, +p.pressure)))} MW` : '';
   const rw = p.rows && p.rows !== 'null' ? `\nThis zone has several rows: ${esc(p.rows)}. The figure above is the best one` : '';
   return `Spare: ${n0(p.spare_mw)} MW (lowest of the four limits)${rw}\nSubstation ${n0(p.sub_mw)} MW, substation area ${n0(p.subarea_mw)} MW, local area ${n0(p.local_mw)} MW, supply area ${n0(p.supply_mw)} MW${q}\n<span class="src">NTCSA GCCA 2025, 31 October 2025. Queue from DFFE REEA 2025 Q3, amendments and grid line applications left out</span>`;
 }
@@ -1232,7 +1232,7 @@ function morningBrief() {
 }
 function zoneLine(p) {
   const sp = +p.spare_mw, q = p.pressure != null && p.pressure !== 'null' ? +p.pressure : null;
-  return `<b>${esc(titleCase(p.substation))}</b>: ${sp === 0 ? '<b style="color:var(--hot)">full, 0 MW spare</b>' : n0(sp) + ' MW spare'}${q != null ? `, queue ${q.toFixed(1)} times (${n0(p.queue_mw)} MW approved DFFE projects)` : ''}.\nLimits: substation ${n0(p.sub_mw)}, substation area ${n0(p.subarea_mw)}, local area ${n0(p.local_mw)}, supply area ${n0(p.supply_mw)} MW.`;
+  return `<b>${esc(titleCase(p.substation))}</b>: ${sp === 0 ? '<b style="color:var(--hot)">full, 0 MW spare</b>' : n0(sp) + ' MW spare'}${q != null ? `, queue ${q.toFixed(1)} times (${n0(p.queue_mw)} MW approved DFFE projects), realistic share about ${n0(sp / (1 + Math.max(0, q)))} MW` : ''}.\nLimits: substation ${n0(p.sub_mw)}, substation area ${n0(p.subarea_mw)}, local area ${n0(p.local_mw)}, supply area ${n0(p.supply_mw)} MW.`;
 }
 async function answer(q, spoken) {
   const s = q.toLowerCase(), src = (t) => `<span class="src">${t}</span>`;
@@ -1247,11 +1247,11 @@ async function answer(q, spoken) {
   const kind = /solar|pv/.test(s) ? 'solar' : /wind/.test(s) ? 'wind' : /batter|bess|storage/.test(s) ? 'bess' : null;
   if (kind && /\b(best|top|suggest|where|spots?|sites?)\b/.test(s) && SUGS) {
     const L = SUGS.filter((f) => f.properties.kind === kind).sort((a, b) => a.properties.rank - b.properties.rank).slice(0, 3);
-    return `My top ${kind === 'bess' ? 'battery' : kind} spots:\n` + L.map((f) => `<b>${esc(f.properties.title)}</b> (score ${f.properties.score}): ${esc(f.properties.why)}`).join('\n\n') + `\n<button type="button" data-go="Suggestions">Show on the Suggestions map</button>` + src('Desktop pointers from GCCA 2025, DFFE REEA 2025 Q3 and the resource atlas, not studies');
+    return `My top ${kind === 'bess' ? 'battery' : kind} spots:\n` + L.map((f) => `<b>${esc(f.properties.title)}</b> (score ${f.properties.score}): ${esc(f.properties.why)}`).join('\n\n') + `\n<button type="button" data-go="Suggestions">Show on the Suggestions map</button>` + src('Desk study pointers from GCCA 2025, DFFE REEA 2025 Q3 and the resource atlas, not studies');
   }
   if (BRIEF2?.facts) for (const [k, v] of Object.entries(BRIEF2.facts)) if (s.includes(k) || (k === 'battery' && /\b(bess|storage|bw4)\b/.test(s))) return esc(v);
   if (/\b(queue|pressure|crowded|oversubscribed)\b/.test(s) && ZONES) return 'Most crowded zones that still show spare capacity:\n' + ZONES.filter((p) => +p.spare_mw > 0 && p.pressure != null && p.pressure !== 'null').sort((a, b) => b.pressure - a.pressure).slice(0, 6).map((p) => `\u2022 ${esc(titleCase(p.substation))}: ${n0(p.spare_mw)} MW spare, queue ${(+p.pressure).toFixed(1)} times`).join('\n') + src('GCCA 2025 and DFFE REEA 2025 Q3');
-  if (/\b(most|biggest|largest|spare)\b/.test(s) && /\b(capacity|spare|grid)\b/.test(s) && ZONES) return 'Biggest spare grid capacity:\n' + [...ZONES].sort((a, b) => b.spare_mw - a.spare_mw).slice(0, 8).map((p) => `\u2022 ${esc(titleCase(p.substation))}: ${n0(p.spare_mw)} MW${p.pressure ? ', queue ' + (+p.pressure).toFixed(1) + ' times' : ''}`).join('\n') + src('GCCA 2025, lowest of the four limits');
+  if (/\b(most|biggest|largest|spare)\b/.test(s) && /\b(capacity|spare|grid)\b/.test(s) && ZONES) return `South Africa as a whole: about ${n0(saSpare(false))} MW spare, with shared local and supply area limits counted once. After the approved DFFE queue takes its share, about ${n0(saSpare(true))} MW is realistically open.\n\nBiggest spare grid capacity:\n` + [...ZONES].sort((a, b) => b.spare_mw - a.spare_mw).slice(0, 8).map((p) => `\u2022 ${esc(titleCase(p.substation))}: ${n0(p.spare_mw)} MW${p.pressure ? ', queue ' + (+p.pressure).toFixed(1) + ' times' : ''}`).join('\n') + src('GCCA 2025, lowest of the four limits');
   const z = ZONES && ZONES.find((p) => { const n = titleCase(p.substation).split(/[ (]/)[0].toLowerCase(); return n.length > 3 && new RegExp('\\b' + n + '\\b').test(s); });
   if (z) return zoneLine(z) + src('NTCSA GCCA 2025 (31 October 2025). Queue from DFFE REEA 2025 Q3');
   const pj = (PROJ || []).find((p) => s.includes(p.name.toLowerCase().split(/[ (,]/)[0]) && p.name.split(/[ (,]/)[0].length > 3);
@@ -1326,8 +1326,24 @@ async function ask(q, spoken) {
 // 2.1.7: Wanro wants her to answer only when he says her name, so she no longer listens again by herself after an answer.
 function convoNext() { return; if (convo && !micOn && Date.now() - stoppedAt > 1500) setTimeout(() => { if (convo && !live && !micOn) $('mic').click(); }, 400); }
 
+/* National spare, counted properly (fault 2, 17 Dec 2026). Substations in one local area share the local limit,
+   and local areas in one supply area share the supply limit, so a plain sum counts the same megawatts many times.
+   With queue = true, each substation first keeps only its realistic share, spare / (1 + queue pressure). */
+function saSpare(queue) {
+  if (!ZONES) return null;
+  const f = (v) => (v == null || v === 'null' || v === '' ? Infinity : +v), best = {};
+  ZONES.forEach((p) => { if (!best[p.substation] || +p.spare_mw > +best[p.substation].spare_mw) best[p.substation] = p; });
+  const sa = {};
+  Object.values(best).forEach((p) => {
+    const pr = queue && p.pressure != null && p.pressure !== 'null' ? Math.max(0, +p.pressure) : 0;
+    const s = (sa[p.supplyarea] ||= { cap: Infinity, la: {} }); s.cap = Math.min(s.cap, f(p.supply_mw));
+    const l = (s.la[p.localarea] ||= { cap: Infinity, sum: 0 }); l.cap = Math.min(l.cap, f(p.local_mw));
+    l.sum += Math.min(f(p.sub_mw), f(p.subarea_mw)) / (1 + pr);
+  });
+  return Object.values(sa).reduce((t, s) => t + Math.min(s.cap, Object.values(s.la).reduce((a, l) => a + Math.min(l.cap, l.sum), 0)), 0);
+}
 function hudFill() {
-  if (ZONES) $('hGrid').textContent = n0(ZONES.reduce((a, p) => a + (+p.spare_mw || 0), 0)) + ' MW';
+  const g = saSpare(true); if (g != null) $('hGrid').textContent = n0(g) + ' MW';
   if (BRIEF2?.dffe) $('hDffe').textContent = n0(BRIEF2.dffe);
   const nx = (BRIEF2?.watch || []).filter((w) => daysTo(w.d) >= 0).sort((a, b) => a.d.localeCompare(b.d))[0];
   if (nx) $('hWatch').textContent = daysTo(nx.d) + ' days';

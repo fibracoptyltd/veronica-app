@@ -399,3 +399,11 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .brandbox{display:flex;flex-direction:column;line-height:1;min-width:0}
 .pgname{margin-top:3px;font-family:Rajdhani,sans-serif;font-size:16px;font-weight:700;letter-spacing:.08em;color:#7fe7f2;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-height:520px){.pgname{font-size:13px;margin-top:1px}}
+
+/* 2.1.11 faults 4 and 5 (17 Dec 2026): circles stay in the area around the core, never over the ticker or the chat.
+   The lower seven circles sat behind the ticker and the chat, so they are left out, and the rest fade out above the ticker. */
+#pHome>.bubs .bub:nth-child(n+6){display:none}
+#pHome>.bubs{-webkit-mask:linear-gradient(#000 calc(min(36dvh,300px) - 20px),transparent calc(min(36dvh,300px) + 6px));mask:linear-gradient(#000 calc(min(36dvh,300px) - 20px),transparent calc(min(36dvh,300px) + 6px))}
+/* The chat had a stray vertical line on the right and a message box cut off at the top: no scrollbar, and old messages fade out at the top edge. */
+#pHome .msgs{scrollbar-width:none;-webkit-mask:linear-gradient(transparent,#000 16px);mask:linear-gradient(transparent,#000 16px)}
+#pHome .msgs::-webkit-scrollbar{display:none}
