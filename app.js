@@ -436,7 +436,9 @@ document.querySelectorAll('.edge').forEach((el) => {
     if (Math.abs(dx) > 30) goTo(cur + (dx < 0 ? 1 : -1));
   });
 });
+let goingTo = 0; // 2.1.20: while a page change slides, the scroll watcher leaves the page number alone, so fast arrow clicks never lose a page
 function goTo(i, instant) {
+  goingTo = Date.now();
   cur = Math.max(0, Math.min(pages.length - 1, i));
   pager.scrollTo({ left: pages[cur].offsetLeft - pager.offsetLeft, behavior: instant ? 'auto' : 'smooth' });
   mark();
@@ -459,6 +461,7 @@ function mark() {
 }
 pager.addEventListener('scroll', () => {
   clearTimeout(pager.t);
+  if (Date.now() - goingTo < 900) return;
   pager.t = setTimeout(() => {
     const x = pager.scrollLeft; let best = 0, d = 1e9;
     pages.forEach((p, i) => { const dd = Math.abs(p.offsetLeft - pager.offsetLeft - x); if (dd < d) { d = dd; best = i; } });
@@ -681,15 +684,99 @@ function unstick(why) {
 // Any error inside the app goes into the map log, so a freeze shows its cause on the Health page.
 window.addEventListener('error', (e) => mapLog('error: ' + (e.message || '') + ' at ' + String(e.error?.stack || '').split('\n').slice(1, 4).map((x) => x.trim().replace(/https?:\/\/[^ )]*\//, '')).join(' < ')));
 window.addEventListener('unhandledrejection', (e) => mapLog('error: ' + (e.reason?.message || e.reason || '')));
+/* ---------------- 3D terrain and slope (2.1.20, Wanro 19 Dec 2026) ----------------
+   Free AWS Open Data Terrain Tiles (Mapzen terrarium, mostly SRTM about 30 m in South Africa). No Google, no account, no card.
+   Two fingers sliding up tilts into 3D, sliding down flattens it. A light hillshade shows ridges even when flat.
+   The 3D ground is switched on only while the map is tilted, so the flat map costs the phone no more than before. */
+const DEM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const DEM_ATTR = 'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> (Mapzen, AWS Open Data: SRTM, GMTED2010, ETOPO1)';
+function addTerrain(m) {
+  try {
+    m.addSource('dem', { type: 'raster-dem', tiles: [DEM_URL], encoding: 'terrarium', tileSize: 256, maxzoom: 14, attribution: DEM_ATTR });
+    m.addSource('dem-hs', { type: 'raster-dem', tiles: [DEM_URL], encoding: 'terrarium', tileSize: 256, maxzoom: 12, attribution: DEM_ATTR });
+    const first = m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+    m.addLayer({ id: 'hills', type: 'hillshade', source: 'dem-hs', paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': '#4a7080', 'hillshade-accent-color': '#000000' } }, first);
+  } catch (e) { mapLog('terrain: ' + e.message); return; }
+  const sync = () => {
+    try { const on = m.getPitch() > 2; if (on && !m.getTerrain()) m.setTerrain({ source: 'dem', exaggeration: 1.4 }); else if (!on && m.getTerrain()) m.setTerrain(null); } catch (e) { mapLog('terrain: ' + e.message); }
+  };
+  m.on('pitch', () => { if (m.getPitch() > 2 && !m.getTerrain()) sync(); });
+  m.on('pitchend', sync);
+  if (!matchMedia('(hover:hover) and (pointer:fine)').matches) return;
+  // PC: a 3D button, and right-drag or Ctrl and drag tilts the map (up tilts, down flattens). Plain drag still moves the map.
+  class Tilt {
+    onAdd(mm) {
+      const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group tiltctl';
+      d.innerHTML = '<button type="button" class="newx" aria-pressed="false" title="Tilt the map into 3D. Or right-drag, or hold Ctrl and drag." aria-label="Tilt the map into 3D">3D</button>';
+      const b = d.firstChild; b.addEventListener('click', () => mm.easeTo({ pitch: mm.getPitch() > 2 ? 0 : 60, duration: 700 }));
+      mm.on('pitchend', () => b.setAttribute('aria-pressed', String(mm.getPitch() > 2)));
+      return d;
+    }
+    onRemove() {}
+  }
+  m.addControl(new Tilt(), 'top-right');
+  const c = m.getCanvasContainer(); let y0 = null, p0 = 0;
+  c.addEventListener('contextmenu', (e) => e.preventDefault());
+  c.addEventListener('mousedown', (e) => {
+    if (!(e.button === 2 || (e.button === 0 && e.ctrlKey))) return;
+    y0 = e.clientY; p0 = m.getPitch(); m.dragPan.disable(); e.preventDefault(); e.stopPropagation();
+  }, true);
+  window.addEventListener('mousemove', (e) => { if (y0 !== null) m.setPitch(Math.max(0, Math.min(65, p0 + (y0 - e.clientY) * 0.35))); });
+  window.addEventListener('mouseup', () => { if (y0 === null) return; y0 = null; m.dragPan.enable(); });
+}
+/* Height, slope and the way the ground faces at a point: read straight from the elevation tiles at zoom 12
+   (cells of about 33 m in South Africa), the 3 by 3 cells around the point, Horn's method. A desktop estimate, not a survey. */
+const demTiles = new Map();
+function demTile(z, x, y) {
+  const k = z + '/' + x + '/' + y;
+  if (!demTiles.has(k)) {
+    if (demTiles.size > 40) demTiles.delete(demTiles.keys().next().value);
+    demTiles.set(k, fetch(DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y))
+      .then((r) => { if (!r.ok) throw new Error('terrain tile ' + r.status); return r.blob(); })
+      .then((b) => createImageBitmap(b))
+      .then((bm) => { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, 256, 256).data; })
+      .catch((e) => { demTiles.delete(k); throw e; }));
+  }
+  return demTiles.get(k);
+}
+async function elevPx(z, gx, gy) {
+  const x = Math.floor(gx / 256), y = Math.floor(gy / 256), d = await demTile(z, x, y), i = ((gy - y * 256) * 256 + (gx - x * 256)) * 4;
+  return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768;
+}
+async function terrainAt(lat, lon, z = 12) {
+  const n = 2 ** z * 256, s = Math.sin((lat * Math.PI) / 180);
+  const gx = Math.floor(((lon + 180) / 360) * n), gy = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n);
+  const [a, b, c, d, e, f, g, h, i] = await Promise.all([-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => elevPx(z, gx + dx, gy + dy))));
+  const px = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / n; // metres per cell
+  const dzdx = (c + 2 * f + i - (a + 2 * d + g)) / (8 * px); // rise to the east
+  const dzdy = (g + 2 * h + i - (a + 2 * b + c)) / (8 * px); // rise to the south
+  const slope = 100 * Math.hypot(dzdx, dzdy);
+  const aspect = ((Math.atan2(-dzdx, dzdy) * 180) / Math.PI + 360) % 360; // the downhill way: the way the slope faces
+  if (e < -500 || e > 4000) throw new Error('no height data');
+  return { h: e, slope, aspect };
+}
+const faceName = (deg) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(deg / 45) % 8];
+function terrHTML(t, inCard) {
+  if (!t) return '<span class="note">No height data here</span>';
+  const k = t.slope > 10 ? 'r' : t.slope >= 5 ? 'a' : 'g';
+  return `${inCard ? '' : '<span class="newtag">NEW</span>'}Height <b>${n0(t.h)}</b> m above sea level. Slope <b class="sl ${k}">${n1(t.slope)}%</b>${t.slope < 0.5 ? ', flat' : `, faces ${faceName(t.aspect)}`}${inCard ? ' <i>Desktop estimate, not a survey. Terrain Tiles, about 30 m</i>' : '<br><span class="src">Desktop estimate, not a survey. Terrain Tiles on AWS, about 30 m</span>'}`;
+}
+async function terrLine(el, lat, lon) {
+  el.querySelector('.terr')?.remove();
+  const d = document.createElement('div'); d.className = 'terr'; d.innerHTML = '<span class="note">Height and slope: checking</span>';
+  const b = el.querySelector('.npfs'); if (b) el.insertBefore(d, b); else el.appendChild(d);
+  const t = await terrainAt(lat, lon).catch(() => null);
+  if (d.isConnected) d.innerHTML = terrHTML(t);
+}
 function ensureMap(view) {
   if (mapReady) return mapReady;
   mapReady = new Promise((resolve) => {
     map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/dark', center: view?.center || [24.6, -29.2], zoom: view?.zoom ?? 4.3,
-      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0,
+      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0,
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 200 });
     map.touchZoomRotate.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('load', async () => { readableNames(map); try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
+    map.on('load', async () => { readableNames(map); addTerrain(map); try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
     map.on('click', (e) => onMapClick(e));
     map.on('moveend', provTag);
     map.on('error', (e) => mapLog('map: ' + (e.error?.message || 'unknown')));
@@ -786,18 +873,20 @@ function onMapClick(e, m = map, el = pop, fallback = true) {
   let fs = [];
   try { fs = m.queryRenderedFeatures(box, { layers: ids }); } catch (err) { mapLog('tap search failed: ' + err.message); }
   const lat = +e.lngLat.lat.toFixed(5), lon = +e.lngLat.lng.toFixed(5);
+  // 2.1.20: every card also gets height, slope and which way the ground faces
+  const popT = (t, h, a, e2) => { showPop(t, h, a, e2); terrLine(e2, lat, lon); };
   const byL = (l) => fs.find((f) => f.layer.id === l);
   let f;
   if ((f = byL('reea-pts') || byL('reea-fill'))) {
     const p = reeaById.get(f.properties.id)?.properties || f.properties;
-    return showPop(shortTitle(p.title || 'DFFE application'), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status || '')}\n${esc(p.local_mun || '')}${p.province ? ', ' + esc(p.province) : ''}\nDFFE reference ${esc(p.dffe_ref || '')}\n<span class="src">DFFE REEA 2025 Q3</span>`, checkBtn(lat, lon), el);
+    return popT(shortTitle(p.title || 'DFFE application'), `Applicant: ${esc(p.applicant || 'not stated')}\n${esc(p.technology || 'Technology not stated')}, ${p.mw ? n0(p.mw) + ' MW' : 'capacity not stated'}, ${esc(p.status || '')}\n${esc(p.local_mun || '')}${p.province ? ', ' + esc(p.province) : ''}\nDFFE reference ${esc(p.dffe_ref || '')}\n<span class="src">DFFE REEA 2025 Q3</span>`, checkBtn(lat, lon), el);
   }
-  if ((f = byL('tx-subs') || byL('dx-subs'))) { const p = f.properties; return showPop(p.name || 'Substation', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}\n${esc(p.kind || '')}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
-  if ((f = byL('tx-lines') || byL('dx-lines'))) { const p = f.properties; return showPop(p.name || 'Line', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
-  if ((f = byL('redz-fill'))) return showPop('REDZ: ' + f.properties.name, `Renewable Energy Development Zone, phase ${f.properties.phase}`, checkBtn(lat, lon), el);
-  if ((f = byL('prot-fill'))) return showPop(f.properties.name || 'Protected area', esc(f.properties.site_type || ''), checkBtn(lat, lon), el);
-  if ((f = byL('gcca-fill'))) { const p = f.properties; return showPop('GCCA zone: ' + p.substation, gccaText(p), checkBtn(lat, lon), el); }
-  if (fallback) showPop(`${lat.toFixed(5)}, ${lon.toFixed(5)}`, esc(provinceAt(lon, lat) || ''), checkBtn(lat, lon), el);
+  if ((f = byL('tx-subs') || byL('dx-subs'))) { const p = f.properties; return popT(p.name || 'Substation', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}\n${esc(p.kind || '')}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
+  if ((f = byL('tx-lines') || byL('dx-lines'))) { const p = f.properties; return popT(p.name || 'Line', `${p.network === 'Tx' ? 'NTCSA transmission' : 'Eskom distribution'}, ${p.kv ? n0(p.kv) + ' kV' : 'voltage not stated'}, ${esc(p.status || '')}\n<span class="src">Eskom grid file (private), vintage unknown</span>`, checkBtn(lat, lon), el); }
+  if ((f = byL('redz-fill'))) return popT('REDZ: ' + f.properties.name, `Renewable Energy Development Zone, phase ${f.properties.phase}`, checkBtn(lat, lon), el);
+  if ((f = byL('prot-fill'))) return popT(f.properties.name || 'Protected area', esc(f.properties.site_type || ''), checkBtn(lat, lon), el);
+  if ((f = byL('gcca-fill'))) { const p = f.properties; return popT('GCCA zone: ' + p.substation, gccaText(p), checkBtn(lat, lon), el); }
+  if (fallback) popT(`${lat.toFixed(5)}, ${lon.toFixed(5)}`, esc(provinceAt(lon, lat) || ''), checkBtn(lat, lon), el);
   return false;
 }
 function gccaText(p) {
@@ -852,6 +941,7 @@ async function check(lat, lon, title, acc) {
   const res = await resourceAt(lat, lon).catch(() => null);
   if (res) { card.wind = res.wind; card.solar = res.solar; card.res = res.res; }
   card.queue = await queueAt(lat, lon).catch(() => null);
+  card.terr = await terrainAt(lat, lon).catch(() => null);
   renderCard();
   if (navigator.onLine) {
     const { data, error } = await sb.rpc('site_report', { lat, lon, radius_km: 25 });
@@ -887,6 +977,8 @@ function renderCard() {
     <div class="sh-big">${w ? `<b>${n1(w.avg)}</b> m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} <i>Global Wind Atlas 4, ${esc(c.res)}</i>` : c.loading ? loading : '<span class="note">No wind figure here (outside South Africa or no data)</span>'}</div>
     <div class="sh-row"><span>Solar</span></div>
     <div class="sh-big">${s && s.GHI ? `<b>${n0(s.GHI)}</b> kWh/m² a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)}° <i>Global Solar Atlas, 2019 data. PVGIS check comes later</i>` : c.loading ? loading : '<span class="note">No solar figure here</span>'}</div>
+    <div class="sh-row"><span><span class="newtag">NEW</span>Ground</span></div>
+    <div class="sh-big">${c.terr ? terrHTML(c.terr, true) : c.loading ? loading : '<span class="note">No height data here</span>'}</div>
     <div class="sh-row"><span>Grid</span></div>
     <div class="sh-big">${r ? `
       <span class="tl ${gl}"></span>${g ? `GCCA zone ${esc(g.zone)}: <b>${n0(sp)}</b> MW spare <i>GCCA 2025</i>` : 'Outside the GCCA zones'}<br>${(r?.gcca_rows || []).length > 1 ? `Rows in this zone: ${r.gcca_rows.map((x) => `${esc(x.name)} ${esc(x.transformation || '')} kV ${n0(x.binding_mw)} MW`).join(', ')}<br>` : ''}${c.queue && c.queue.pressure != null ? `Queue: ${n0(c.queue.queue_mw)} MW approved DFFE projects, <b>${(+c.queue.pressure).toFixed(1)}x</b> the spare <i>REEA 2025 Q3</i><br>` : ''}
@@ -909,6 +1001,7 @@ function shareText() {
   return [`Site check (Veronica)`, `GPS: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`, r ? `Place: ${placeText(r)}` : '', `Map: https://maps.google.com/?q=${c.lat.toFixed(5)},${c.lon.toFixed(5)}`,
     w ? `Wind at ${hgt} m, 10 km circle: ${n1(w.avg)} m/s average, best ${n1(w.best)}, weakest ${n1(w.weakest)} (Global Wind Atlas 4, DTU)` : '',
     s && s.GHI ? `Solar: ${n0(s.GHI)} kWh/m2 a year, ${n0(s.PVOUT)} kWh per kWp, tilt ${n0(s.OPTA)} degrees (Global Solar Atlas)` : '',
+    c.terr ? `Ground: ${n0(c.terr.h)} m above sea level, slope ${n1(c.terr.slope)} percent${c.terr.slope < 0.5 ? ', flat' : ', faces ' + faceName(c.terr.aspect)} (desktop estimate, not a survey)` : '',
     g ? `Grid capacity (NTCSA GCCA 2025): ${g.zone} zone, ${n0(spare(g))} MW spare` : '',
     r?.dffe ? `DFFE applications within 25 km: ${r.dffe.count}` : ''].filter(Boolean).join('\n');
 }
@@ -1147,12 +1240,13 @@ function ensureRes() {
   drawRes();
   rReady = new Promise((resolve) => {
     rmap = new maplibregl.Map({ container: 'rmap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 }, attributionControl: { compact: true },
-      dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
+      dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
     rmap.touchZoomRotate.disableRotation();
     rmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     rmap.on('error', (e) => mapLog('resource map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => rmap && rmap.resize()).observe($('rbox'));
     rmap.on('load', async () => {
+      addTerrain(rmap);
       rmap.resize(); rmap.fitBounds([[16.4, -34.9], [32.9, -22.1]], { padding: 8, duration: 0 });
       try {
         const h = await getFile('resource_grid.json', 'json', 365), a = new Uint16Array(await getFile('resource_grid.bin', 'bin', 365)); rGrid = { h, a };
@@ -1170,7 +1264,7 @@ function ensureRes() {
       const r = await resourceAt(lat, lon).catch(() => null);
       const t = !r ? 'No wind or solar figure here.' : rSet.k === 'solar' ? `Solar: <b>${n0(r.solar.PVOUT)}</b> kWh per kWp a year\nSunshine ${n0(r.solar.GHI)} kWh/m² a year, best tilt ${r.solar.OPTA}°` : `Wind at ${rSet.h} m: <b>${r.wind[rSet.h].avg.toFixed(1)}</b> m/s average\nBest ${r.wind[rSet.h].best.toFixed(1)}, weakest ${r.wind[rSet.h].weakest.toFixed(1)}`;
       p.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${lat}, ${lon}</b><div style="white-space:pre-line">${t}\n<span class="src">${rSet.k === 'solar' ? 'Global Solar Atlas' : 'Global Wind Atlas 4'}, ${r ? r.res : ''}</span></div>${checkBtn(lat, lon)}`;
-      p.style.display = 'block';
+      p.style.display = 'block'; terrLine(p, lat, lon);
     });
   });
   return rReady;
@@ -1197,12 +1291,13 @@ function ensureSug() {
   drawSug();
   sReady = new Promise((resolve) => {
     smap = new maplibregl.Map({ container: 'smap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 },
-      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 0, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
+      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
     smap.touchZoomRotate.disableRotation();
     smap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     smap.on('error', (e) => mapLog('suggestions map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => smap && smap.resize()).observe($('sbox'));
     smap.on('load', async () => {
+      addTerrain(smap);
       smap.resize(); smap.fitBounds([[16.4, -34.9], [32.9, -22.1]], { padding: 8, duration: 0 });
       readableNames(smap);
       try {
@@ -1221,10 +1316,10 @@ function ensureSug() {
     });
     smap.on('click', (e) => {
       let f = null; try { f = smap.queryRenderedFeatures([[e.point.x - 12, e.point.y - 12], [e.point.x + 12, e.point.y + 12]], { layers: ['sug-pt'] })[0]; } catch (x) {}
-      const p = $('spop'); if (!f) { if (onMapClick(e, smap, p, false) === false) p.style.display = 'none'; return; }
+      const p = $('spop'); if (!f) { onMapClick(e, smap, p, true); return; } // 2.1.20: any point gets a card with height and slope
       const q = f.properties, [lo, la] = f.geometry.coordinates.map((v) => +v.toFixed(5));
       p.innerHTML = `<button type="button" class="x" aria-label="Close">&times;</button><b>${esc(q.title)}</b><div style="white-space:pre-line">${SUGN[q.kind]}, score ${q.score} out of 100\n${esc(q.why)}\n${la}, ${lo}\n<span class="src">A desktop pointer, not a study. Run NPFS-MP to check land, grid and environment.</span></div>${checkBtn(la, lo)}`;
-      p.style.display = 'block';
+      p.style.display = 'block'; terrLine(p, la, lo);
     });
   });
   return sReady;
