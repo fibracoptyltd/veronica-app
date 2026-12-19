@@ -450,3 +450,5 @@ h2{font-size:21px;margin-bottom:6px;color:var(--glow);text-shadow:0 0 12px #29d6
 .pop .terr b{display:inline;padding:0;font-size:inherit;font-family:inherit;font-weight:700}
 /* 2.1.20: tap cards sit above the map's credit line */
 .pop{z-index:4;bottom:46px}
+/* 2.1.21: compass (new). Tap it to turn north back up. */
+.maplibregl-ctrl button.maplibregl-ctrl-compass{background-color:#d49a00}

@@ -675,7 +675,6 @@ function unstick(why) {
     h.stop(false);
     map.stop();
     ['touchZoomRotate', 'dragPan', 'doubleClickZoom', 'scrollZoom', 'boxZoom', 'keyboard', 'touchPitch'].forEach((k) => { const x = map[k]; if (x && x.isEnabled()) { x.disable(); x.enable(); } });
-    map.touchZoomRotate.disableRotation();
   } catch (e) { mapLog('reset failed: ' + e.message); }
   mapLog('touch reset (' + why + ') ' + (names || 'none') + (busy ? ' busy flag' : ''));
   // If the engine still thinks a gesture is running, start the map afresh on the same spot.
@@ -707,7 +706,7 @@ function addTerrain(m) {
   class Tilt {
     onAdd(mm) {
       const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group tiltctl';
-      d.innerHTML = '<button type="button" class="newx" aria-pressed="false" title="Tilt the map into 3D. Or right-drag, or hold Ctrl and drag." aria-label="Tilt the map into 3D">3D</button>';
+      d.innerHTML = '<button type="button" class="newx" aria-pressed="false" title="Tilt the map into 3D. Or right-drag, or hold Ctrl and drag: up and down tilts, left and right turns the map." aria-label="Tilt the map into 3D">3D</button>';
       const b = d.firstChild; b.addEventListener('click', () => mm.easeTo({ pitch: mm.getPitch() > 2 ? 0 : 60, duration: 700 }));
       mm.on('pitchend', () => b.setAttribute('aria-pressed', String(mm.getPitch() > 2)));
       return d;
@@ -715,13 +714,14 @@ function addTerrain(m) {
     onRemove() {}
   }
   m.addControl(new Tilt(), 'top-right');
-  const c = m.getCanvasContainer(); let y0 = null, p0 = 0;
+  const c = m.getCanvasContainer(); let y0 = null, p0 = 0, x0 = 0, b0 = 0;
   c.addEventListener('contextmenu', (e) => e.preventDefault());
   c.addEventListener('mousedown', (e) => {
     if (!(e.button === 2 || (e.button === 0 && e.ctrlKey))) return;
-    y0 = e.clientY; p0 = m.getPitch(); m.dragPan.disable(); e.preventDefault(); e.stopPropagation();
+    y0 = e.clientY; x0 = e.clientX; p0 = m.getPitch(); b0 = m.getBearing(); m.dragPan.disable(); e.preventDefault(); e.stopPropagation();
   }, true);
-  window.addEventListener('mousemove', (e) => { if (y0 !== null) m.setPitch(Math.max(0, Math.min(65, p0 + (y0 - e.clientY) * 0.35))); });
+  // 2.1.21: up and down tilts, left and right twists the map round, like Google Earth
+  window.addEventListener('mousemove', (e) => { if (y0 !== null) m.jumpTo({ pitch: Math.max(0, Math.min(65, p0 + (y0 - e.clientY) * 0.35)), bearing: b0 + (e.clientX - x0) * 0.4 }); });
   window.addEventListener('mouseup', () => { if (y0 === null) return; y0 = null; m.dragPan.enable(); });
 }
 /* Height, slope and the way the ground faces at a point: read straight from the elevation tiles at zoom 12
@@ -774,8 +774,7 @@ function ensureMap(view) {
     map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/dark', center: view?.center || [24.6, -29.2], zoom: view?.zoom ?? 4.3,
       attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0,
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 200 });
-    map.touchZoomRotate.disableRotation();
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     map.on('load', async () => { readableNames(map); addTerrain(map); try { await addData(); } catch (e) { mapLog('layers: ' + e.message); } resolve(map); });
     map.on('click', (e) => onMapClick(e));
     map.on('moveend', provTag);
@@ -1241,8 +1240,7 @@ function ensureRes() {
   rReady = new Promise((resolve) => {
     rmap = new maplibregl.Map({ container: 'rmap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 }, attributionControl: { compact: true },
       dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
-    rmap.touchZoomRotate.disableRotation();
-    rmap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    rmap.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     rmap.on('error', (e) => mapLog('resource map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => rmap && rmap.resize()).observe($('rbox'));
     rmap.on('load', async () => {
@@ -1292,8 +1290,7 @@ function ensureSug() {
   sReady = new Promise((resolve) => {
     smap = new maplibregl.Map({ container: 'smap', style: 'https://tiles.openfreemap.org/styles/dark', bounds: [[16.4, -34.9], [32.9, -22.1]], fitBoundsOptions: { padding: 8 },
       attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxPitch: 65, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), maxTileCacheSize: 100 });
-    smap.touchZoomRotate.disableRotation();
-    smap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    smap.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     smap.on('error', (e) => mapLog('suggestions map: ' + (e.error?.message || 'unknown')));
     new ResizeObserver(() => smap && smap.resize()).observe($('sbox'));
     smap.on('load', async () => {
