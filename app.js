@@ -714,11 +714,27 @@ function addTerrain(m) {
       const show = () => { const on = mm.getPitch() > 2; b.textContent = on ? '2D' : '3D'; b.setAttribute('aria-pressed', String(on)); };
       b.addEventListener('click', () => mm.easeTo({ pitch: mm.getPitch() > 2 ? 0 : 70, duration: 800 }));
       mm.on('pitchend', show); mm.on('pitch', show);
+      // Satellite photo (Esri World Imagery), under every Veronica layer. Wanro types his own free Esri key in once per device.
+      const s = document.createElement('button'); s.type = 'button'; s.className = 'newx satbtn'; s.textContent = 'SAT';
+      s.title = 'Satellite photo on or off'; s.setAttribute('aria-label', 'Satellite photo on or off'); s.setAttribute('aria-pressed', 'false');
+      d.appendChild(s);
+      const paint = () => s.setAttribute('aria-pressed', String(satOn(mm)));
+      s.addEventListener('click', () => {
+        if (!satKey()) {
+          const k = (prompt('Satellite needs your free Esri key. Paste it here once. It is kept only on this device.') || '').trim();
+          if (!k) return;
+          localStorage.setItem('veronica.esriKey', k);
+        }
+        localStorage.setItem('veronica.sat', satOn(mm) ? '0' : '1');
+        satApply(mm); paint();
+      });
+      mm.on('veronica-sat', paint);
       return d;
     }
     onRemove() {}
   }
   m.addControl(new Tilt(), 'top-right');
+  satWatch(m);
   // Two fingers exactly like Google Earth, all at once in one movement:
   // slide up tilts towards the horizon, slide down flattens, twist turns the map, pinch zooms.
   try { m.touchZoomRotate.disable(); m.touchPitch.disable(); } catch (e) {}
@@ -768,7 +784,53 @@ function addTerrain(m) {
   window.addEventListener('mousemove', (e) => { if (y0 !== null) m.jumpTo({ pitch: Math.max(0, Math.min(85, p0 + (y0 - e.clientY) * 0.35)), bearing: b0 + (e.clientX - x0) * 0.4 }); });
   window.addEventListener('mouseup', () => { if (y0 === null) return; y0 = null; m.dragPan.enable(); });
 }
-/* Height, slope and the way the ground faces at a point: read straight from the elevation tiles at zoom 12
+/* Satellite photo (2.1.23). Esri World Imagery with Wanro's own free ArcGIS Location Platform key (no card).
+   The key is kept only in this device's storage, never in the public code. Drawn under the hillshade and all Veronica layers. */
+const SAT_ATTR = 'Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a>. Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+function satKey() { return localStorage.getItem('veronica.esriKey') || ''; }
+function satOn(m) { try { return !!m.getLayer('sat') && m.getLayoutProperty('sat', 'visibility') !== 'none'; } catch (e) { return false; } }
+function satApply(m) {
+  const want = localStorage.getItem('veronica.sat') === '1' && !!satKey();
+  try {
+    if (want && !m.getSource('sat')) {
+      m.addSource('sat', { type: 'raster', tileSize: 256, maxzoom: 19, attribution: SAT_ATTR,
+        tiles: ['https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=' + encodeURIComponent(satKey())] });
+      const before = m.getLayer('hills') ? 'hills' : m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+      m.addLayer({ id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 0 } }, before);
+    }
+    if (m.getLayer('sat')) m.setLayoutProperty('sat', 'visibility', want ? 'visible' : 'none');
+    if (m.getLayer('hills')) m.setPaintProperty('hills', 'hillshade-exaggeration', want ? 0.12 : 0.35);
+  } catch (e) { mapLog('satellite: ' + e.message); }
+  m.fire('veronica-sat');
+}
+let satWarned = 0, satChecking = false;
+// Esri answers a bad or expired key with a normal page that holds an error message instead of a photo,
+// so on any satellite tile error one test tile is fetched and read to see if the key itself was refused.
+async function satCheckKey() {
+  if (satChecking || Date.now() - satWarned < 15000 || !satKey()) return;
+  satChecking = true;
+  try {
+    const r = await fetch('https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/0/0/0?token=' + encodeURIComponent(satKey()), { cache: 'no-store' });
+    const ct = r.headers.get('content-type') || '';
+    let bad = r.status === 401 || r.status === 403;
+    if (!bad && ct.includes('json')) { const j = await r.json().catch(() => ({})); bad = [401, 403, 498, 499].includes(j?.error?.code); mapLog('satellite key check: ' + (j?.error?.message || ct)); }
+    if (bad) {
+      satWarned = Date.now();
+      localStorage.removeItem('veronica.esriKey'); localStorage.setItem('veronica.sat', '0');
+      [map, rmap, smap].forEach((x) => { if (x && x.getStyle) { try { if (x.getLayer('sat')) x.removeLayer('sat'); if (x.getSource('sat')) x.removeSource('sat'); } catch (e) {} satApply(x); } });
+      note('Esri did not accept the satellite key. Tap SAT to paste it again.', 6000);
+    }
+  } catch (e) { mapLog('satellite key check failed: ' + e.message); }
+  satChecking = false;
+}
+function satWatch(m) {
+  m.on('error', (e) => {
+    if (e.sourceId !== 'sat') return;
+    mapLog('satellite tile error ' + (e.error?.status || e.error?.message || ''));
+    satCheckKey();
+  });
+  satApply(m);
+}/* Height, slope and the way the ground faces at a point: read straight from the elevation tiles at zoom 12
    (cells of about 33 m in South Africa), the 3 by 3 cells around the point, Horn's method. A desktop estimate, not a survey. */
 const demTiles = new Map();
 function demTile(z, x, y) {
